@@ -26,8 +26,8 @@ export function upgradeDoctorModel(model: THREE.Object3D): THREE.MeshStandardMat
     // 0. Yüz/çene geometri deformasyonu: hafif açık çene ve çökük yanak silueti
     if (idx === 0) sculptInfectedJawAndCheeks(geo);
 
-    // 1. Yumuşak normaller (62° kıvrım eşiği: yüz/kulak/el/omuz yumuşar, yaka/etek kenarı keskin kalır)
-    computeCreasedSmoothNormals(geo, 62);
+    // 1. Yumuşak normaller (yüzde 78° kıvrım eşiği: burun/kaş hattında sert gölge kırılması olmaz)
+    computeCreasedSmoothNormals(geo, idx === 0 ? 78 : 62);
 
     // 2. Parçaya göre UV açma (Mesh 0=Cilt/Yüz/El, 1=Önlük, 2=Forma, 3=Saç, 4=Pantolon, 5=Ayakkabı, 6=Stetoskop, 7=Yaka Kartı, 8=Pano)
     generateMeshUVs(geo, idx);

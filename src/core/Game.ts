@@ -70,6 +70,7 @@ export class Game {
 
     const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     this.mats = new Materials(maxAniso);
+    this.mats.applyWeaponEnvMap(this.renderer);
     this.audio.setVolume(this.settings.volume);
 
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.05, 80);
@@ -188,14 +189,16 @@ export class Game {
     this.weaponView = new WeaponView(this.mats, this.level.scene);
     this.weaponView.setActive(this.weapons.active.spec.id);
 
-    // El feneri silahın önüne konumlandırıldı: açıkken silah ve eldiven yüzeylerini yakmaz
-    this.flashlight = new THREE.SpotLight(0xfff0d4, this.isArena ? 8.0 : 15.0, 24, Math.PI * 0.22, 0.5, 1.35);
-    this.flashlight.position.set(0.12, -0.04, -0.58);
+    // El feneri: kameraya yakın, yumuşak penumbra ve normalBias ile 1m'de sert yüz gölgesi/yanak patlaması önlenir
+    this.flashlight = new THREE.SpotLight(0xfff0d4, this.isArena ? 6.2 : 11.2, 26, Math.PI * 0.25, 0.80, 1.45);
+    this.flashlight.position.set(0.04, -0.03, -0.15);
     this.flashlight.castShadow = this.settings.shadows;
     this.flashlight.shadow.mapSize.set(1024, 1024);
-    this.flashlight.shadow.bias = -0.0012;
+    this.flashlight.shadow.bias = -0.0004;
+    this.flashlight.shadow.normalBias = 0.04;
+    this.flashlight.shadow.radius = 4;
     this.flashTarget = new THREE.Object3D();
-    this.flashTarget.position.set(0, -0.04, -5);
+    this.flashTarget.position.set(0, -0.03, -5);
     this.flashlight.target = this.flashTarget;
 
     while (this.camera.children.length > 0) this.camera.remove(this.camera.children[0]);

@@ -81,10 +81,14 @@ export class WeaponView {
   constructor(private mats: Materials, private worldScene: THREE.Scene) {
     this.shellMat = new THREE.MeshStandardMaterial({ color: 0xb2221a, roughness: 0.42, metalness: 0.08 });
 
-    // Silah üstündeki metal/polimer ayrıntılarının karanlıkta da seçilmesi için yumuşak dolgu ışığı
-    const rim = new THREE.PointLight(0x9fb8c4, 0.42, 1.4, 2);
-    rim.position.set(-0.22, 0.24, -0.15);
-    this.root.add(rim);
+    // Kısa menzilli 1. şahıs silah/eldiven ışık seti (≤0.95m: deponun genel parlaklığını değiştirmez)
+    const keyLight = new THREE.PointLight(0xd2e4f0, 0.90, 0.95, 1.6);
+    keyLight.position.set(-0.20, 0.24, 0.10);
+    const rimLight = new THREE.PointLight(0xffdfb8, 0.50, 0.85, 1.8);
+    rimLight.position.set(0.26, 0.05, -0.18);
+    const underFill = new THREE.PointLight(0x88a4b2, 0.36, 0.75, 1.8);
+    underFill.position.set(0.0, -0.22, -0.05);
+    this.root.add(keyLight, rimLight, underFill);
 
     this.rigs.set('pistol', this.buildPistol());
     this.rigs.set('shotgun', this.buildShotgun());
@@ -592,19 +596,67 @@ export class WeaponView {
     grip.position.set(0, -0.052, 0.068); grip.rotation.x = 0.28;
     group.add(bufferTube, stock, grip);
 
-    // Belirgin kapüşonlu Holografik Optik (sightY = 0.106 → tam ekran merkezi)
-    const holoBase = new THREE.Mesh(bevelBox(0.042, 0.018, 0.092, 0.003), this.mats.gunAlloy);
-    holoBase.position.set(0, 0.078, -0.04);
-    const holoHoodL = new THREE.Mesh(bevelBox(0.006, 0.042, 0.074, 0.0015), this.mats.gunBlack); holoHoodL.position.set(-0.021, 0.106, -0.04);
-    const holoHoodR = holoHoodL.clone(); holoHoodR.position.x = 0.021;
-    const holoHoodT = new THREE.Mesh(bevelBox(0.048, 0.0065, 0.074, 0.0015), this.mats.gunBlack); holoHoodT.position.set(0, 0.128, -0.04);
-    const hGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.036, 0.036), new THREE.MeshBasicMaterial({ color: 0x35887a, transparent: true, opacity: 0.16, side: THREE.DoubleSide }));
-    hGlass.position.set(0, 0.106, -0.042);
-    const reticleRing = new THREE.Mesh(new THREE.TorusGeometry(0.006, 0.00085, 6, 20), new THREE.MeshBasicMaterial({ color: 0x4cff96 }));
-    reticleRing.position.set(0, 0.106, -0.041);
-    const reticleDot = new THREE.Mesh(new THREE.SphereGeometry(0.0014, 8, 8), new THREE.MeshBasicMaterial({ color: 0x4cff96 }));
-    reticleDot.position.set(0, 0.106, -0.041);
-    group.add(holoBase, holoHoodL, holoHoodR, holoHoodT, hGlass, reticleRing, reticleDot);
+    // İnce çerçeveli, yuvarlatılmış kapüşonlu Holografik Optik (sightY = 0.106 → tam ekran merkezi)
+    const holoBase = new THREE.Mesh(bevelBox(0.036, 0.011, 0.086, 0.0025), this.mats.gunAlloy);
+    holoBase.position.set(0, 0.075, -0.042);
+
+    // İnce yuvarlatılmış optik çerçeve (ExtrudeGeometry + iç pencere boşluğu)
+    const ow = 0.0205, oh = 0.0185, cr = 0.0055, wall = 0.0027;
+    const outer = new THREE.Shape();
+    outer.moveTo(-ow, -oh);
+    outer.lineTo(ow, -oh);
+    outer.lineTo(ow, oh - cr);
+    outer.absarc(ow - cr, oh - cr, cr, 0, Math.PI / 2, false);
+    outer.lineTo(-ow + cr, oh);
+    outer.absarc(-ow + cr, oh - cr, cr, Math.PI / 2, Math.PI, false);
+    outer.closePath();
+
+    const iw = ow - wall, ih = oh - wall, icr = Math.max(0.002, cr - wall * 0.7);
+    const hole = new THREE.Path();
+    hole.moveTo(-iw, -ih + 0.001);
+    hole.lineTo(iw, -ih + 0.001);
+    hole.lineTo(iw, ih - icr);
+    hole.absarc(iw - icr, ih - icr, icr, 0, Math.PI / 2, false);
+    hole.lineTo(-iw + icr, ih);
+    hole.absarc(-iw + icr, ih - icr, icr, Math.PI / 2, Math.PI, false);
+    hole.closePath();
+    outer.holes.push(hole);
+
+    const hoodGeo = new THREE.ExtrudeGeometry(outer, {
+      depth: 0.046,
+      bevelEnabled: true,
+      bevelThickness: 0.0014,
+      bevelSize: 0.0012,
+      bevelSegments: 2,
+      curveSegments: 8,
+    });
+    hoodGeo.center();
+    const holoHood = new THREE.Mesh(hoodGeo, this.mats.gunAlloy);
+    holoHood.position.set(0, 0.104, -0.042);
+
+    // Ön pil yuvası + sol QD ray kilidi & bağlantı cıvataları + sağ/üst ayar taretleri
+    const battBox = new THREE.Mesh(bevelBox(0.028, 0.012, 0.026, 0.003), this.mats.gunBlack);
+    battBox.position.set(0, 0.085, -0.072);
+    const qdClamp = new THREE.Mesh(bevelBox(0.007, 0.012, 0.048, 0.002), this.mats.gunSteel);
+    qdClamp.position.set(-0.020, 0.074, -0.040);
+    const qdLever = new THREE.Mesh(bevelBox(0.005, 0.006, 0.024, 0.0015), this.mats.gunSteel);
+    qdLever.position.set(-0.024, 0.074, -0.024);
+    qdLever.rotation.y = 0.18;
+    const bolt1 = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0028, 0.006, 6), this.mats.gunSteel);
+    bolt1.rotation.z = Math.PI / 2; bolt1.position.set(-0.022, 0.074, -0.056);
+    const bolt2 = bolt1.clone(); bolt2.position.z = -0.024;
+    const windTurret = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.006, 10), this.mats.gunSteel);
+    windTurret.rotation.z = Math.PI / 2; windTurret.position.set(0.021, 0.092, -0.042);
+    const elevTurret = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0038, 0.005, 10), this.mats.gunSteel);
+    elevTurret.position.set(0.013, 0.082, -0.058);
+
+    const hGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.035, 0.031), new THREE.MeshBasicMaterial({ color: 0x35887a, transparent: true, opacity: 0.12, side: THREE.DoubleSide }));
+    hGlass.position.set(0, 0.106, -0.043);
+    const reticleRing = new THREE.Mesh(new THREE.TorusGeometry(0.0056, 0.00075, 6, 24), new THREE.MeshBasicMaterial({ color: 0x4cff96 }));
+    reticleRing.position.set(0, 0.106, -0.042);
+    const reticleDot = new THREE.Mesh(new THREE.SphereGeometry(0.0013, 8, 8), new THREE.MeshBasicMaterial({ color: 0x4cff96 }));
+    reticleDot.position.set(0, 0.106, -0.042);
+    group.add(holoBase, holoHood, battBox, qdClamp, qdLever, bolt1, bolt2, windTurret, elevTurret, hGlass, reticleRing, reticleDot);
 
     // Kavisli kaburgalı STANAG şarjör
     const mag = new THREE.Group();

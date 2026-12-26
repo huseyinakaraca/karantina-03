@@ -565,7 +565,44 @@ export class Infected {
       }
     }
 
+    // Klibin anahtarlamadığı kemiklerde birikme olmaması için mixer'dan önce rest quaternion'a dön
+    if (this.type === 'slow') {
+      for (const [k, q] of Object.entries(g.restQuats)) {
+        const b = g.bones[k as keyof typeof g.bones];
+        if (b) b.quaternion.copy(q);
+      }
+    }
+
     g.mixer.update(dt);
+
+    // Yavaş enfekte doktor için güvenli quaternion katmanı (birikmesiz):
+    // baş öne düşmüş, asimetrik omuzlar, yeni enfekte idle sallanması
+    if (this.type === 'slow' && this.alive) {
+      const sway = Math.sin(time * 1.35 + this.id) * 0.055;
+      const breath = Math.sin(time * 2.1 + this.id * 1.7) * 0.035;
+      const twitch = Math.sin(time * 3.7 + this.id * 2) > 0.92 ? 0.065 : 0;
+      const tmpQ = new THREE.Quaternion();
+      const tmpE = new THREE.Euler();
+      const mulQ = (bone: THREE.Object3D | null, ex: number, ey: number, ez: number) => {
+        if (!bone) return;
+        tmpQ.setFromEuler(tmpE.set(ex, ey, ez, 'XYZ'));
+        bone.quaternion.multiply(tmpQ);
+      };
+      // Kambur gövde + baş öne düşmüş ve hafif yana eğik (yüz ve açık çene 1m'de okunaklı kalır)
+      mulQ(g.bones.spine, 0.10 + breath * 0.45, 0, 0.05 + sway * 0.35);
+      mulQ(g.bones.neck, 0.10 + breath * 0.35, 0, 0.06);
+      mulQ(g.bones.head, 0.13 + breath * 0.45, 0.06 + twitch, 0.13 + sway * 0.4);
+      // Asimetrik omuzlar (sol omuz düşük/öne düşmüş, sağ omuz hafif kalkık/kasılmış)
+      mulQ(g.bones.leftShoulder, 0.10, 0, -0.18);
+      mulQ(g.bones.rightShoulder, -0.06, 0, 0.14);
+      // Idle'da cansız, öne sarkık ve ağır sallanan enfekte kollar (-X öne çeker)
+      if (!moving) {
+        mulQ(g.bones.leftArm, -0.28 + sway * 0.5, 0.08, -0.10);
+        mulQ(g.bones.rightArm, -0.14 - sway * 0.4, -0.06, 0.08);
+        mulQ(g.bones.leftFore, -0.22 + breath * 0.35, 0, 0);
+        mulQ(g.bones.rightFore, -0.14 - breath * 0.25, 0, 0);
+      }
+    }
 
     // Gimbal-lock ve iskelet katlanmasını önlemek için tür duruşu + hareket eğilme katmanı
     const fl = this.flinch;

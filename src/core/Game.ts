@@ -669,6 +669,8 @@ export class Game {
         this.weaponView.setActive(this.weapons.active.spec.id);
       },
       setAds: (on: boolean) => { this.forceAds = on; },
+      setFlashlight: (on: boolean) => { this.player.flashlightOn = on; },
+      wakeEnemy: (idx: number) => { this.level.infected[idx]?.wake(0); },
       getRecoil: () => ({
         weaponKick: Number(this.recoil.weaponKick.toFixed(4)),
         weaponPitch: Number(this.recoil.weaponPitch.toFixed(4)),

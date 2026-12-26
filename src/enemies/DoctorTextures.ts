@@ -52,13 +52,15 @@ function heightToNormal(height: Float32Array, w: number, h: number, strength: nu
 }
 
 /**
- * Yavaş enfekte doktor için özgün PBR dokuları (solgun/damarlı cilt + kirli/kanlı önlük +
- * dokuma kumaş + okunaklı SEKTÖR-7 yaka kartı). Harici dosya gerektirmez.
+ * İlk bakışta enfekte olduğu anlaşılan doktor için özgün PBR dokuları:
+ * - Fener açıkken bile parlamayan solgun, lekeli, damarlı alın/yanak cildi
+ * - Koyu morumsu göz çukurları ve donuk cansız gözler
+ * - Yarı açık karanlık ağız boşluğu ve çene/sakalda kurumuş kan
+ * - Kirli, yıpranmış, kan lekeli pamuklu laboratuvar önlüğü + SEKTÖR-7 yaka kartı
  */
 export function getDoctorPbrMaps(): DoctorPbrMaps {
   if (cachedMaps) return cachedMaps;
 
-  // 1) Solgun enfekte cilt (gözenek, koyu göz halkası, damar, kan lekesi, nemli/kuru roughness)
   const S = 512;
   const [skinC, skinCtx] = makeCanvas(S, S);
   const [skinRC, skinRCtx] = makeCanvas(S, S);
@@ -67,41 +69,86 @@ export function getDoctorPbrMaps(): DoctorPbrMaps {
   const skinH = new Float32Array(S * S);
 
   for (let y = 0; y < S; y++) {
-    const v = y / S; // 0 = üst (kafa tepesi), 1 = alt (çene/boyun/eller)
+    const v = y / S; // 0 = kafa tepesi, 1 = çene/boyun
     for (let x = 0; x < S; x++) {
-      const u = x / S; // 0.5 = yüzün tam önü
-      const pore = fbm(u, v, 3, 56, 17);
-      const mottle = fbm(u, v, 4, 7, 31);
-      const veinN = fbm(u, v, 4, 14, 53);
-      const vein = veinN > 0.68 && veinN < 0.725 ? (1 - Math.abs(veinN - 0.702) / 0.023) : 0;
+      const u = x / S; // 0.5 = tam yüz önü
+      const pore = fbm(u, v, 3, 64, 17);
+      const mottle = fbm(u, v, 5, 9, 31);
+      const blotch = fbm(u, v, 4, 5, 89);
+      const veinN = fbm(u, v, 4, 16, 53);
+      const vein = veinN > 0.65 && veinN < 0.72 ? (1 - Math.abs(veinN - 0.685) / 0.035) : 0;
 
-      // Solgun hasta cilt tonu (vertex renkleriyle çarpılacak şekilde yüksek parlaklıkta)
-      let r = 0.80 + (mottle - 0.5) * 0.16 + (pore - 0.5) * 0.05;
-      let g = 0.86 + (mottle - 0.5) * 0.14 + (pore - 0.5) * 0.05;
-      let b = 0.78 + (mottle - 0.5) * 0.14 + (pore - 0.5) * 0.05;
-      let rough = 0.72 + (mottle - 0.5) * 0.18;
-      let h = pore * 0.35 + mottle * 0.25 + vein * 0.28;
+      // Solgun, hafif yeşilimsi-gri enfekte baz cilt (fener açıkken alın/yanak patlamaz)
+      let r = 0.68 + (mottle - 0.5) * 0.22 + (pore - 0.5) * 0.06;
+      let g = 0.71 + (mottle - 0.5) * 0.20 + (pore - 0.5) * 0.06;
+      let b = 0.64 + (mottle - 0.5) * 0.18 + (pore - 0.5) * 0.06;
+      let rough = 0.90 + (mottle - 0.5) * 0.08;
+      let h = pore * 0.28 + mottle * 0.22 + vein * 0.22;
 
-      // İnce morumsu/yeşilimsi enfekte damarlar
-      r -= vein * 0.16; g -= vein * 0.08; b -= vein * 0.04;
+      // Alın ve yanaklarda enfekte lekelenme / morluk yamaları + belirgin alın kırışıklıkları
+      const bruise = Math.max(0, blotch - 0.50) * 2.2;
+      r -= bruise * 0.18; g -= bruise * 0.20; b -= bruise * 0.10;
+      if (v > 0.18 && v < 0.37 && Math.abs(u - 0.5) < 0.17) {
+        const wrinkle = Math.sin(v * 115 + mottle * 2.5) * 0.5 + 0.5;
+        r -= wrinkle * 0.08; g -= wrinkle * 0.08; b -= wrinkle * 0.07;
+        h -= wrinkle * 0.09;
+      }
 
-      // Çökük koyu göz çukurları (yüz önü u ≈ 0.42 & 0.58, v ≈ 0.43)
-      const eyeL = Math.hypot((u - 0.43) * 1.4, (v - 0.43) * 2.1);
-      const eyeR = Math.hypot((u - 0.57) * 1.4, (v - 0.43) * 2.1);
-      const socket = Math.max(0, 1 - Math.min(eyeL, eyeR) / 0.11);
-      r -= socket * 0.36; g -= socket * 0.38; b -= socket * 0.34;
-      h -= socket * 0.35;
+      // Şakak, alın ve yanaklarda koyu morumsu-yeşil damarlar
+      r -= vein * 0.26; g -= vein * 0.18; b -= vein * 0.13;
 
-      // Ağız/çene çevresinde kurumuş kan lekesi (u ≈ 0.5, v ≈ 0.64..0.82)
-      const mouthD = Math.hypot((u - 0.5) * 1.6, (v - 0.68) * 1.4);
-      const bloodMask = Math.max(0, (1 - mouthD / 0.18) * (mottle * 1.5 - 0.22));
-      if (bloodMask > 0.05) {
-        const bm = Math.min(1, bloodMask * 1.35);
-        r = r * (1 - bm) + 0.36 * bm;
-        g = g * (1 - bm) + 0.06 * bm;
-        b = b * (1 - bm) + 0.06 * bm;
-        rough = rough * (1 - bm) + 0.28 * bm;
-        h += bm * 0.12;
+      // Derin, koyu morumsu göz çukurları ve göz altı halkaları (u ≈ 0.43 & 0.57, v ≈ 0.46)
+      const eyeL = Math.hypot((u - 0.43) * 1.40, (v - 0.465) * 1.90);
+      const eyeR = Math.hypot((u - 0.57) * 1.40, (v - 0.465) * 1.90);
+      const minEye = Math.min(eyeL, eyeR);
+      const socket = Math.max(0, 1 - minEye / 0.135);
+      r = r * (1 - socket * 0.78) + 0.12 * socket;
+      g = g * (1 - socket * 0.80) + 0.09 * socket;
+      b = b * (1 - socket * 0.68) + 0.14 * socket;
+      h -= socket * 0.38;
+
+      // Donuk, mat, bulanık gri-sarı ölü gözler
+      if (minEye < 0.036) {
+        const sclera = Math.min(1, (0.036 - minEye) / 0.014);
+        r = r * (1 - sclera) + 0.76 * sclera;
+        g = g * (1 - sclera) + 0.75 * sclera;
+        b = b * (1 - sclera) + 0.65 * sclera;
+        rough = 0.52;
+        if (minEye < 0.016) {
+          const pupil = 1 - minEye / 0.016;
+          r = r * (1 - pupil * 0.55) + 0.26 * pupil * 0.55;
+          g = g * (1 - pupil * 0.55) + 0.28 * pupil * 0.55;
+          b = b * (1 - pupil * 0.55) + 0.24 * pupil * 0.55;
+        }
+      }
+
+      // Yanak çöküntüsü gölgesi
+      const cheekL = Math.hypot((u - 0.40) * 1.55, (v - 0.59) * 1.8);
+      const cheekR = Math.hypot((u - 0.60) * 1.55, (v - 0.59) * 1.8);
+      const hollow = Math.max(0, 1 - Math.min(cheekL, cheekR) / 0.11);
+      r -= hollow * 0.14; g -= hollow * 0.14; b -= hollow * 0.11;
+      h -= hollow * 0.15;
+
+      // Yarı açık karanlık ağız boşluğu (u ≈ 0.5, v ≈ 0.685) + soluk üst diş izi + çene kanı
+      const mouthGap = Math.hypot((u - 0.5) * 2.1, (v - 0.685) * 3.1);
+      if (mouthGap < 0.082) {
+        const mg = Math.min(1, (0.082 - mouthGap) / 0.035);
+        r = r * (1 - mg) + 0.06 * mg;
+        g = g * (1 - mg) + 0.02 * mg;
+        b = b * (1 - mg) + 0.02 * mg;
+        h -= mg * 0.45;
+        // Üst dudak altında hafif soluk diş çizgisi
+        if (v > 0.664 && v < 0.676 && Math.abs(u - 0.5) < 0.028) {
+          r = 0.64; g = 0.60; b = 0.50;
+        }
+      }
+      const chinBlood = Math.max(0, (1 - Math.hypot((u - 0.5) * 1.6, (v - 0.75) * 1.4) / 0.17) * (mottle * 1.65 - 0.18));
+      if (chinBlood > 0.06) {
+        const bm = Math.min(1, chinBlood * 1.45);
+        r = r * (1 - bm) + 0.34 * bm;
+        g = g * (1 - bm) + 0.05 * bm;
+        b = b * (1 - bm) + 0.05 * bm;
+        rough = rough * (1 - bm) + 0.36 * bm;
       }
 
       const i = (y * S + x) * 4;
@@ -114,7 +161,7 @@ export function getDoctorPbrMaps(): DoctorPbrMaps {
   skinCtx.putImageData(new ImageData(skinCol as unknown as Uint8ClampedArray<ArrayBuffer>, S, S), 0, 0);
   skinRCtx.putImageData(new ImageData(skinR as unknown as Uint8ClampedArray<ArrayBuffer>, S, S), 0, 0);
 
-  // 2) Kirli, kan lekeli, dokuma pamuklu laboratuvar önlüğü
+  // 2) Kirli, yıpranmış, kan lekeli, ince pamuklu laboratuvar önlüğü
   const [coatC, coatCtx] = makeCanvas(S, S);
   const [coatRC, coatRCtx] = makeCanvas(S, S);
   const coatCol = new Uint8ClampedArray(S * S * 4);
@@ -125,31 +172,34 @@ export function getDoctorPbrMaps(): DoctorPbrMaps {
     const v = y / S; // 0 = omuz/yaka, 1 = etek ucu
     for (let x = 0; x < S; x++) {
       const u = x / S;
-      const weave = (Math.sin(u * 1150) * 0.5 + Math.sin(v * 1150) * 0.5) * 0.02;
-      const crease = fbm(u, v, 4, 5, 71, 2.2);
-      const grime = fbm(u, v, 5, 6, 97);
-      const fine = fbm(u, v, 3, 44, 13);
+      const weave = (Math.sin(u * 1150) * 0.5 + Math.sin(v * 1150) * 0.5) * 0.018;
+      const crease = fbm(u, v, 4, 6, 71, 2.3);
+      const grime = fbm(u, v, 5, 7, 97);
+      const wear = fbm(u, v, 4, 18, 29);
 
-      // Etek ucuna doğru artan kir/is ve göğüste kan lekeleri
-      const hemDirt = Math.pow(v, 2.1) * (0.35 + grime * 0.65);
-      const grimeAmt = Math.max(0, grime - 0.44) * 0.55 + hemDirt * 0.52;
-      let r = 0.88 - grimeAmt * 0.34 + weave + (fine - 0.5) * 0.05;
-      let g = 0.89 - grimeAmt * 0.36 + weave + (fine - 0.5) * 0.05;
-      let b = 0.86 - grimeAmt * 0.40 + weave + (fine - 0.5) * 0.05;
-      let rough = 0.88 - hemDirt * 0.08 + (fine - 0.5) * 0.08;
-      let h = crease * 0.6 + weave * 2.2 + fine * 0.2;
+      // Yaka kiri + etek is/çamur yıpranması + genel sararma
+      const collarDirt = Math.max(0, 1 - v / 0.22) * (0.25 + grime * 0.55);
+      const hemDirt = Math.pow(v, 1.85) * (0.45 + grime * 0.65);
+      const grimeAmt = Math.max(0, grime - 0.36) * 0.68 + hemDirt * 0.58 + collarDirt * 0.38;
 
-      // Göğüs / yaka / sol kol üzerinde koyu kurumuş ve ıslak kan lekeleri
-      const s1 = Math.hypot((u - 0.44) * 1.4, (v - 0.34) * 1.6);
-      const s2 = Math.hypot((u - 0.62) * 1.8, (v - 0.56) * 1.3);
-      const s3 = Math.hypot((u - 0.26) * 2.0, (v - 0.72) * 1.5);
-      const stain = Math.max(0, 1 - Math.min(s1, s2 * 1.15, s3 * 1.2) / 0.22) * (grime * 1.55 - 0.18);
-      if (stain > 0.08) {
-        const bm = Math.min(1, stain * 1.5);
-        r = r * (1 - bm) + 0.28 * bm;
-        g = g * (1 - bm) + 0.045 * bm;
-        b = b * (1 - bm) + 0.045 * bm;
-        rough = rough * (1 - bm) + 0.26 * bm;
+      let r = 0.78 - grimeAmt * 0.34 + weave + (wear - 0.5) * 0.07;
+      let g = 0.78 - grimeAmt * 0.37 + weave + (wear - 0.5) * 0.07;
+      let b = 0.72 - grimeAmt * 0.42 + weave + (wear - 0.5) * 0.06;
+      let rough = 0.90 - hemDirt * 0.06 + (wear - 0.5) * 0.08;
+      let h = crease * 0.7 + weave * 2.0 + wear * 0.28;
+
+      // Yıpranma çizikleri / lekeli cepler / kurumuş kan
+      const s1 = Math.hypot((u - 0.44) * 1.4, (v - 0.34) * 1.5);
+      const s2 = Math.hypot((u - 0.60) * 1.7, (v - 0.54) * 1.3);
+      const s3 = Math.hypot((u - 0.28) * 1.9, (v - 0.70) * 1.4);
+      const s4 = Math.hypot((u - 0.52) * 2.1, (v - 0.16) * 2.0);
+      const stain = Math.max(0, 1 - Math.min(s1, s2 * 1.1, s3 * 1.15, s4 * 1.2) / 0.24) * (grime * 1.65 - 0.16);
+      if (stain > 0.07) {
+        const bm = Math.min(1, stain * 1.55);
+        r = r * (1 - bm) + 0.24 * bm;
+        g = g * (1 - bm) + 0.04 * bm;
+        b = b * (1 - bm) + 0.04 * bm;
+        rough = rough * (1 - bm) + 0.30 * bm;
       }
 
       const i = (y * S + x) * 4;
@@ -162,7 +212,7 @@ export function getDoctorPbrMaps(): DoctorPbrMaps {
   coatCtx.putImageData(new ImageData(coatCol as unknown as Uint8ClampedArray<ArrayBuffer>, S, S), 0, 0);
   coatRCtx.putImageData(new ImageData(coatR as unknown as Uint8ClampedArray<ArrayBuffer>, S, S), 0, 0);
 
-  // 3) Kumaş (önlük altı forma ve pantolon için dokuma normal/roughness)
+  // 3) Kumaş (önlük altı forma ve pantolon — kirli dokuma)
   const C = 256;
   const [clC, clCtx] = makeCanvas(C, C);
   const [clRC, clRCtx] = makeCanvas(C, C);
@@ -173,22 +223,22 @@ export function getDoctorPbrMaps(): DoctorPbrMaps {
     const v = y / C;
     for (let x = 0; x < C; x++) {
       const u = x / C;
-      const wv = (Math.sin(u * 620) * 0.5 + Math.sin(v * 620) * 0.5) * 0.022;
+      const wv = (Math.sin(u * 620) * 0.5 + Math.sin(v * 620) * 0.5) * 0.02;
       const n = fbm(u, v, 4, 8, 41);
-      const base = 0.80 + (n - 0.5) * 0.16 + wv;
+      const base = 0.70 + (n - 0.5) * 0.18 + wv;
       const i = (y * C + x) * 4;
-      clCol[i] = clamp(base * 0.96) * 255; clCol[i + 1] = clamp(base) * 255; clCol[i + 2] = clamp(base * 0.98) * 255; clCol[i + 3] = 255;
-      const rv = clamp(0.86 + (n - 0.5) * 0.14) * 255;
+      clCol[i] = clamp(base * 0.94) * 255; clCol[i + 1] = clamp(base * 0.98) * 255; clCol[i + 2] = clamp(base * 0.95) * 255; clCol[i + 3] = 255;
+      const rv = clamp(0.88 + (n - 0.5) * 0.12) * 255;
       clR[i] = rv; clR[i + 1] = rv; clR[i + 2] = rv; clR[i + 3] = 255;
-      clH[y * C + x] = n * 0.4 + wv * 2.5;
+      clH[y * C + x] = n * 0.45 + wv * 2.2;
     }
   }
   clCtx.putImageData(new ImageData(clCol as unknown as Uint8ClampedArray<ArrayBuffer>, C, C), 0, 0);
   clRCtx.putImageData(new ImageData(clR as unknown as Uint8ClampedArray<ArrayBuffer>, C, C), 0, 0);
 
-  // 4) Okunaklı SEKTÖR-7 yaka kartı
+  // 4) Okunaklı SEKTÖR-7 yaka kartı (hafif kirli lamine)
   const [bC, bCtx] = makeCanvas(256, 256);
-  bCtx.fillStyle = '#dde2e0';
+  bCtx.fillStyle = '#cdd3d0';
   bCtx.fillRect(0, 0, 256, 256);
   bCtx.fillStyle = '#183d3a';
   bCtx.fillRect(0, 0, 256, 56);
@@ -198,7 +248,7 @@ export function getDoctorPbrMaps(): DoctorPbrMaps {
   bCtx.fillText('SEKTÖR-7', 128, 38);
   bCtx.fillStyle = '#253133';
   bCtx.fillRect(22, 74, 78, 96);
-  bCtx.fillStyle = '#7b8a84';
+  bCtx.fillStyle = '#74827c';
   bCtx.beginPath(); bCtx.arc(61, 108, 18, 0, Math.PI * 2); bCtx.fill();
   bCtx.fillRect(38, 130, 46, 36);
   bCtx.fillStyle = '#141a1c';
@@ -210,26 +260,26 @@ export function getDoctorPbrMaps(): DoctorPbrMaps {
   bCtx.fillText('KARANTİNA', 112, 132);
   bCtx.fillStyle = '#2a3335';
   bCtx.fillText('ID: S7-0412', 112, 156);
-  bCtx.fillStyle = '#991e1a';
+  bCtx.fillStyle = '#8e1c18';
   bCtx.fillRect(0, 210, 256, 46);
   const [bRC, bRCtx] = makeCanvas(64, 64);
-  bRCtx.fillStyle = 'rgb(64,64,64)';
+  bRCtx.fillStyle = 'rgb(88,88,88)';
   bRCtx.fillRect(0, 0, 64, 64);
 
   cachedMaps = {
     skin: {
       map: toTex(skinC, true),
-      normalMap: heightToNormal(skinH, S, S, 1.5),
+      normalMap: heightToNormal(skinH, S, S, 1.4),
       roughnessMap: toTex(skinRC, false),
     },
     coat: {
       map: toTex(coatC, true),
-      normalMap: heightToNormal(coatH, S, S, 1.8),
+      normalMap: heightToNormal(coatH, S, S, 2.0),
       roughnessMap: toTex(coatRC, false),
     },
     cloth: {
       map: toTex(clC, true, 2),
-      normalMap: heightToNormal(clH, C, C, 1.4),
+      normalMap: heightToNormal(clH, C, C, 1.5),
       roughnessMap: toTex(clRC, false, 2),
     },
     badge: {

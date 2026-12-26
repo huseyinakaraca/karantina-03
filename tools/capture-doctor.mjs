@@ -101,12 +101,63 @@ async function runPass(tag, url, testCombat) {
 }
 
 try {
-  const before = await runPass('before', `${BASE}/?arena=doctor&legacy=1`, false);
-  const after = await runPass('after', `${BASE}/?arena=doctor`, true);
-  console.log('=== DOCTOR COMPARISON ===');
-  console.log(JSON.stringify({ before, after }, null, 2));
-  if (before.errors.length || after.errors.length || !after.combat || after.combat.deadState !== 'dead') {
-    process.exitCode = 1;
+  if (process.argv.includes('--v2')) {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
+    const errors = [];
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('response', (r) => { if (r.status() >= 400) errors.push(`HTTP ${r.status()} ${r.url()}`); });
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${BASE}/?arena=doctor`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForFunction(() => Boolean(window.__SEKTOR7__), { timeout: 20000 });
+    await page.waitForFunction(() => window.__SEKTOR7__.getState().glbLoaded === true, { timeout: 25000 });
+    await sleep(900);
+
+    // 1) 1m flashlight ON
+    await page.evaluate(() => {
+      window.__SEKTOR7__.teleport(-4.2, -6.78, 0);
+      window.__SEKTOR7__.setView(0, -0.10);
+      window.__SEKTOR7__.setFlashlight(true);
+    });
+    await sleep(450);
+    await page.screenshot({ path: resolve(OUT, 'doctor-v2-1m-light-on.png') });
+
+    // 2) 1m flashlight OFF
+    await page.evaluate(() => {
+      window.__SEKTOR7__.setFlashlight(false);
+    });
+    await sleep(450);
+    await page.screenshot({ path: resolve(OUT, 'doctor-v2-1m-light-off.png') });
+
+    // 3) 3m walking toward player (Doctor #1 at -1.4, -7.8)
+    await page.evaluate(() => {
+      window.__SEKTOR7__.teleport(-1.4, -3.9, 0);
+      window.__SEKTOR7__.setView(0, -0.06);
+      window.__SEKTOR7__.setFlashlight(true);
+      window.__SEKTOR7__.wakeEnemy(1);
+    });
+    await sleep(750);
+    const walkState = await page.evaluate(() => {
+      const st = window.__SEKTOR7__.getState();
+      const d = st.infected[1];
+      const dist = Math.hypot(d.x - st.player.x, d.z - st.player.z);
+      return { state: d.state, dist: Number(dist.toFixed(2)), x: d.x, z: d.z, fps: st.fps, renderer: st.rendererName };
+    });
+    await page.screenshot({ path: resolve(OUT, 'doctor-v2-3m-walking.png') });
+
+    console.log('=== DOCTOR V2 CAPTURE ===');
+    console.log(JSON.stringify({ walkState, errors }, null, 2));
+    await page.close();
+    if (errors.length) process.exitCode = 1;
+  } else {
+    const before = await runPass('before', `${BASE}/?arena=doctor&legacy=1`, false);
+    const after = await runPass('after', `${BASE}/?arena=doctor`, true);
+    console.log('=== DOCTOR COMPARISON ===');
+    console.log(JSON.stringify({ before, after }, null, 2));
+    if (before.errors.length || after.errors.length || !after.combat || after.combat.deadState !== 'dead') {
+      process.exitCode = 1;
+    }
   }
 } finally {
   await browser.close();

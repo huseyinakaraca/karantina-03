@@ -23,6 +23,9 @@ export function upgradeDoctorModel(model: THREE.Object3D): THREE.MeshStandardMat
     const geo = mesh.geometry.clone();
     mesh.geometry = geo;
 
+    // 0. Yüz/çene geometri deformasyonu: hafif açık çene ve çökük yanak silueti
+    if (idx === 0) sculptInfectedJawAndCheeks(geo);
+
     // 1. Yumuşak normaller (62° kıvrım eşiği: yüz/kulak/el/omuz yumuşar, yaka/etek kenarı keskin kalır)
     computeCreasedSmoothNormals(geo, 62);
 
@@ -38,20 +41,20 @@ export function upgradeDoctorModel(model: THREE.Object3D): THREE.MeshStandardMat
     });
 
     if (idx === 0) {
-      // Yüz, kulak, boyun, eller (solgun enfekte cilt + gözenek normal + ıslak kan roughness)
-      mat.color.setHex(0xc8d2c6);
+      // Yüz, kulak, boyun, eller (solgun/lekeli enfekte cilt — fener açıkken alın/yanak seçilir, kapalıyken kararmaz)
+      mat.color.setHex(0xb0bab0);
       mat.map = maps.skin.map;
       mat.normalMap = maps.skin.normalMap;
-      mat.normalScale.set(0.65, 0.65);
+      mat.normalScale.set(0.50, 0.50);
       mat.roughnessMap = maps.skin.roughnessMap;
       mat.roughness = 1.0;
-      mat.metalness = 0.02;
+      mat.metalness = 0.0;
     } else if (idx === 1) {
-      // Kirli, kan lekeli, dokuma pamuklu laboratuvar önlüğü
-      mat.color.setHex(0xd4dad4);
+      // Kirli, yıpranmış, kan lekeli pamuklu laboratuvar önlüğü
+      mat.color.setHex(0xc4cac0);
       mat.map = maps.coat.map;
       mat.normalMap = maps.coat.normalMap;
-      mat.normalScale.set(0.9, 0.9);
+      mat.normalScale.set(0.85, 0.85);
       mat.roughnessMap = maps.coat.roughnessMap;
       mat.roughness = 1.0;
       mat.metalness = 0.0;
@@ -102,6 +105,31 @@ export function upgradeDoctorModel(model: THREE.Object3D): THREE.MeshStandardMat
   });
 
   return outMats;
+}
+
+/**
+ * Yüz alt çene köşelerini hafifçe aşağı ve içeri çekerek gevşek, yarı açık enfekte çene
+ * ile hafif çökük yanak silueti oluşturur (iskelet ağırlıklarını bozmaz).
+ */
+function sculptInfectedJawAndCheeks(geo: THREE.BufferGeometry): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  if (!pos) return;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    // Alt çene & ağız bölgesi (y: 1.50..1.585, ön yüz z > 0.02, |x| < 0.068)
+    if (y > 1.495 && y < 1.585 && z > 0.02 && Math.abs(x) < 0.068) {
+      const w = (1 - Math.abs(x) / 0.068) * Math.min(1, (1.585 - y) / 0.035);
+      y -= 0.020 * w;
+      z -= 0.008 * w;
+      pos.setXYZ(i, x, y, z);
+    } else if (y > 1.56 && y < 1.63 && z > 0.01 && Math.abs(x) > 0.035 && Math.abs(x) < 0.085) {
+      // Hafif çökük yanaklar
+      const c = 1 - Math.abs(Math.abs(x) - 0.06) / 0.025;
+      x *= 1 - 0.06 * Math.max(0, c);
+      pos.setXYZ(i, x, y, z);
+    }
+  }
+  pos.needsUpdate = true;
 }
 
 /**

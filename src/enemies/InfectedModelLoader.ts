@@ -17,12 +17,16 @@ export interface InfectedGlbInstance {
   bones: {
     spine: THREE.Object3D | null;
     chest: THREE.Object3D | null;
+    neck: THREE.Object3D | null;
     head: THREE.Object3D | null;
+    leftShoulder: THREE.Object3D | null;
+    rightShoulder: THREE.Object3D | null;
     leftArm: THREE.Object3D | null;
     rightArm: THREE.Object3D | null;
     leftFore: THREE.Object3D | null;
     rightFore: THREE.Object3D | null;
   };
+  restQuats: Record<string, THREE.Quaternion>;
   materials: THREE.MeshStandardMaterial[];
   screamLight: THREE.PointLight | null;
   baseScale: THREE.Vector3;
@@ -197,12 +201,20 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
   const bones = {
     spine: findBone(['Spine', 'spine']),
     chest: findBone(['Spine2', 'Spine1', 'chest']),
+    neck: findBone(['Neck', 'neck']),
     head: findBone(['Head', 'head']),
+    leftShoulder: findBone(['LeftShoulder', 'shoulderL']),
+    rightShoulder: findBone(['RightShoulder', 'shoulderR']),
     leftArm: findBone(['LeftArm', 'upperArmL']),
     rightArm: findBone(['RightArm', 'upperArmR']),
     leftFore: findBone(['LeftForeArm', 'foreArmL']),
     rightFore: findBone(['RightForeArm', 'foreArmR']),
   };
+
+  const restQuats: Record<string, THREE.Quaternion> = {};
+  for (const [k, b] of Object.entries(bones)) {
+    if (b) restQuats[k] = b.quaternion.clone();
+  }
 
   const mixer = new THREE.AnimationMixer(model);
   const clipByName = (key: string) =>
@@ -233,6 +245,7 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
     mixer,
     actions: { idle, walk, run },
     bones,
+    restQuats,
     materials,
     screamLight,
     baseScale: model.scale.clone(),

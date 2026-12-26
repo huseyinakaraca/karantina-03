@@ -81,12 +81,16 @@ try {
   await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForFunction(() => Boolean(window.__SEKTOR7__), { timeout: 20000 });
   await page.waitForFunction(() => window.__SEKTOR7__.getState().glbLoaded === true, { timeout: 20000 });
-  await sleep(1200);
+  await page.waitForFunction(() => window.__SEKTOR7__.getState().fluentIconsLoaded === true, { timeout: 15000 });
+  await page.waitForFunction(() => window.__SEKTOR7__.getState().boomboxLoaded === true, { timeout: 20000 });
+  await sleep(1000);
 
   const init = await page.evaluate(() => window.__SEKTOR7__.getState());
   console.log(`GPU Renderer: ${init.rendererName}`);
   assert('WebGL2 active', init.webgl2 === true, `webgl2=${init.webgl2}`);
   assert('GLB infected model loaded', init.glbLoaded === true && init.infected.every((i) => i.usingGlb), `count=${init.infected.length}`);
+  assert('Fluent SVG icons loaded', init.fluentIconsLoaded === true, `loaded=${init.fluentIconsLoaded}`);
+  assert('BoomBox GLB loaded & unlit before power', init.boomboxLoaded === true && init.boomboxLit === false, `loaded=${init.boomboxLoaded}, lit=${init.boomboxLit}`);
   assert('All 4 infected archetypes present',
     new Set(init.infected.map((i) => i.type)).size === 4,
     `types=${init.infected.map((i) => i.type).join(',')}`);
@@ -98,9 +102,16 @@ try {
   const started = await page.evaluate(() => window.__SEKTOR7__.getState());
   assert('Entered playing mode (no phantom shot)', started.mode === 'playing' && started.ammo.mag === 12, `mag=${started.ammo.mag}`);
 
-  // Terminal
-  await page.evaluate(() => window.__SEKTOR7__.teleport(-3.2, -1.6, 0.4));
-  await sleep(200);
+  // Terminal close-up screenshot with Fluent icons
+  await page.evaluate(() => {
+    const px = -3.35, pz = -1.35;
+    const yaw = Math.atan2(-(-3.7 - px), -(-2.62 - pz));
+    window.__SEKTOR7__.teleport(px, pz, yaw);
+    window.__SEKTOR7__.setView(yaw, -0.22);
+  });
+  await sleep(400);
+  await page.screenshot({ path: resolve(OUT, '06-terminal-icons.png') });
+  console.log('Saved 06-terminal-icons.png');
   const termId = await page.evaluate(() => window.__SEKTOR7__.interact());
   assert('Security terminal used', termId === 'terminal', `id=${termId}`);
 
@@ -141,6 +152,24 @@ try {
     afterPower = await page.evaluate(() => window.__SEKTOR7__.getState());
   }
   assert('Power on & security door unlocked', afterPower.powerOn && !afterPower.securityDoorLocked);
+  assert('BoomBox lit after generator power', afterPower.boomboxLit === true, `lit=${afterPower.boomboxLit}`);
+
+  // BoomBox repeatable interaction & close-up screenshot
+  await page.evaluate(() => {
+    window.__SEKTOR7__.teleport(13.0, -6.2, -Math.PI / 2);
+    window.__SEKTOR7__.setView(-Math.PI / 2, -0.32);
+  });
+  await sleep(400);
+  const bb1 = await page.evaluate(() => window.__SEKTOR7__.interact());
+  const bb2 = await page.evaluate(() => window.__SEKTOR7__.interact());
+  const afterBB = await page.evaluate(() => window.__SEKTOR7__.getState());
+  await sleep(200);
+  await page.screenshot({ path: resolve(OUT, '07-boombox.png') });
+  console.log('Saved 07-boombox.png');
+  assert('BoomBox repeatable announcement & non-blocking objective',
+    bb1 === 'boombox' && bb2 === 'boombox' && afterBB.boomboxPlayCount === 2 && afterBB.objective.includes('depoya'),
+    `count=${afterBB.boomboxPlayCount}, obj=${afterBB.objective}`);
+
   assert('Infected woke up & chases', afterPower.infected[0].state !== 'dormant', `state=${afterPower.infected[0].state}`);
 
   // Capture 03-combat-after.png from exact same angle as Phase 1's 03-combat.png!

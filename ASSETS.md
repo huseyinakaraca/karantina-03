@@ -17,6 +17,18 @@ Bu dosyada **SEKTÖR-7** projesinde kullanılan tüm harici ve prosedürel varl�
 | --- | --- | --- | --- | --- | --- | --- |
 | **Bloated Drowned Seaman** (`undead-seaman-base.glb`) | https://polyfork.dev/asset/undead-seaman-base | Polyfork | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([Lisans sayfası](https://polyfork.dev/licensing)) | `public/models/infected.glb` (~1.45 MB; yalnızca ücretsiz `.glb` mesh dosyası, `.mjs` ve HD sürümleri dahil değil) | Ayak hizası `Y = 0`, boy `~1.76m` olacak şekilde normalize edildi. Çalışma zamanında 4 enfekte türü (`slow`, `fast`, `heavy`, `screamer`) için renk/pürüzlülük tonlaması, ölçek farkı, göz/çığlık ışığı ve saldırı/çığlık/sendeleme/ölüm için kemik katmanlı dönüşler eklendi. | **Evet (atıfla).** CC BY 4.0 kapsamında ticari kullanım, değişiklik ve açık GitHub depolarında yeniden dağıtım izinli; kaynak atfı: *"Bloated Drowned Seaman by Polyfork (https://polyfork.dev/asset/undead-seaman-base), CC BY 4.0"*. |
 
+## Harici 3B Prop Modeli (Khronos / Microsoft — CC0 1.0 Universal)
+
+| Varlık | Kaynak Bağlantısı | Üretici | Lisans | Kullanılan Dosya | Değişiklikler | Ticari Kullanım & GitHub Yeniden Dağıtım İzni |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Boom Box** (`BoomBox.glb`) | https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/BoomBox | Microsoft | [CC0 1.0 Universal (Public Domain)](https://creativecommons.org/publicdomain/zero/1.0/legalcode) | `public/models/BoomBox.glb` (~10.6 MB, `glTF-Binary`) | Bakım geçidi çalışma tezgâhına `~0.56m` genişlikte yerleştirildi. Jeneratör kapalıyken `emissiveIntensity = 0`, jeneratör çalışınca ön panel ışığı yanacak şekilde (`emissiveIntensity = 2.6`) çalışma zamanı kontrolü ve tekrar dinlenebilir tahliye anonsu etkileşimi (`E`) eklendi. | **Evet.** CC0 kapsamında ticari/kişisel kullanım, değiştirme ve açık GitHub depolarında yeniden dağıtım serbesttir. |
+
+## Harici İkonlar (Microsoft Fluent System Icons — MIT Lisansı)
+
+| Varlık | Kaynak Bağlantısı | Üretici | Lisans | Kullanılan Dosyalar | Değişiklikler | Ticari Kullanım & GitHub Yeniden Dağıtım İzni |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Fluent System Icons** (`Lock Closed`, `Lock Open`, `Warning`) | https://github.com/microsoft/fluentui-system-icons | Microsoft Corporation | [MIT License](public/icons/fluent/LICENSE.txt) (`Copyright (c) 2020 Microsoft Corporation`) | `public/icons/fluent/ic_fluent_lock_closed_24_filled.svg`, `ic_fluent_lock_open_24_filled.svg`, `ic_fluent_warning_24_filled.svg`, `LICENSE.txt` | Yalnızca gereken 3 SVG dosyası depoya alındı; güvenlik terminali ekranına (`ScreenCanvas`) durum rengine göre (amber, kırmızı, yeşil) boyanarak çizilir. | **Evet (telif ve lisans metniyle).** MIT lisansı kapsamında kullanım, değiştirme ve yeniden dağıtım serbesttir; orijinal lisans metni `public/icons/fluent/LICENSE.txt` dosyasında korunmuştur. |
+
 ## Özgün Prosedürel Varlıklar (Proje İçi)
 
 - **Dokular (`src/assets/ProceduralTextures.ts`):** Zemin betonu, petrol yeşili boyalı çelik paneller, koyu çelik, sarı çelik, tehlike şeridi, ahşap, eldiven dokusu, tabanca kabzası pütürü, çatlak cam, sektör tabelaları, terminal ekranları, ağız parlaması ve partikül dokuları tamamen TypeScript/Canvas ile çalışma zamanında üretilmiştir.

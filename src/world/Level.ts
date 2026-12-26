@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Materials, boxGeo, cylGeo } from '../assets/Materials';
-import { ScreenCanvas, signTexture, radialSpriteTexture } from '../assets/ProceduralTextures';
+import { ScreenCanvas, signTexture, radialSpriteTexture, loadSvgIcon } from '../assets/ProceduralTextures';
 import { CollisionWorld, ColliderTag } from '../physics/Colliders';
 import { NavGrid } from '../physics/Nav';
 import { Door } from './Door';
@@ -39,6 +40,7 @@ export interface LevelEvents {
   onAmmoPickup(amount: number): void;
   onMedkitPickup(amount: number): boolean;
   onDoorMove(pos: THREE.Vector3, opening: boolean): void;
+  onBoomboxUse?(pos: THREE.Vector3): void;
 }
 
 export class Level {
@@ -65,6 +67,15 @@ export class Level {
   private genScreen!: ScreenCanvas;
   private exitSignMat!: THREE.MeshStandardMaterial;
   private leverPivot!: THREE.Group;
+  private fluentIcons: { lockClosed: HTMLImageElement | null; lockOpen: HTMLImageElement | null; warning: HTMLImageElement | null } = {
+    lockClosed: null, lockOpen: null, warning: null,
+  };
+  fluentIconsLoaded = false;
+  boomboxLoaded = false;
+  boomboxLit = false;
+  boomboxPlayCount = 0;
+  private boomboxEmissiveMats: THREE.MeshStandardMaterial[] = [];
+  private boomboxLight: THREE.PointLight | null = null;
   private particles: Particle[] = [];
   private dustTex: THREE.CanvasTexture;
   private bloodTex: THREE.CanvasTexture;
@@ -249,10 +260,8 @@ export class Level {
     const monBody = this.decor(-3.7, 1.22, -2.62, 0.72, 0.46, 0.08, this.mats.gunBlack);
     monBody.rotation.y = 0.35;
     this.termScreen = new ScreenCanvas(512, 320);
-    this.termScreen.draw(
-      ['DURUM: ANA GÜÇ KESİK', 'DEPO KAPISI: KİLİTLİ', 'YEDEK: BAKIM GEÇİDİ ->', 'JENERATÖR: ÇEVRİMDIŞI'],
-      '#ffaa44', '#160b02', 'SEKTÖR-7 GÜVENLİK',
-    );
+    this.renderTerminalScreen();
+    void this.loadFluentIcons();
     const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.4), new THREE.MeshBasicMaterial({ map: this.termScreen.texture }));
     screenMesh.position.z = 0.043;
     monBody.add(screenMesh);
@@ -269,10 +278,7 @@ export class Level {
       enabled: true,
       onUse: () => {
         this.terminalUsed = true;
-        this.termScreen.draw(
-          ['> HATA: TRAFO ARIZASI', '> DEPO IŞIKLARI KAPALI', '> GÖREV: BAKIM GEÇİDİNDEN', '  JENERATÖRÜ ÇALIŞTIR'],
-          '#6dffb0', '#03160c', 'SEKTÖR-7 — RAPOR',
-        );
+        this.renderTerminalScreen();
         this.events.onTerminalUsed();
       },
     });
@@ -388,6 +394,28 @@ export class Level {
       },
     });
 
+    // Bakım tezgâhı ve Microsoft CC0 Boom Box (jeneratör çalışınca ön paneli yanar)
+    this.solid(14.42, 0.42, -6.2, 0.72, 0.84, 1.3, this.mats.steelDark, 'prop');
+    this.decor(14.42, 0.855, -6.2, 0.76, 0.04, 1.34, this.mats.wood);
+    this.boomboxLight = new THREE.PointLight(0x52ffd0, 0, 4.2, 2);
+    this.boomboxLight.position.set(14.0, 1.15, -6.2);
+    this.scene.add(this.boomboxLight);
+    this.loadBoomBox(14.38, 0.875, -6.2);
+    this.interactables.push({
+      id: 'boombox',
+      label: '[E] Tahliye Anonsunu Dinle',
+      pos: new THREE.Vector3(14.2, 1.1, -6.2),
+      radius: 2.6,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        this.boomboxPlayCount++;
+        const it = this.interactables.find((i) => i.id === 'boombox');
+        if (it) it.used = false; // Tekrar dinlenebilir, görev akışını engellemez
+        this.events.onBoomboxUse?.(new THREE.Vector3(14.38, 1.05, -6.2));
+      },
+    });
+
     // Amber bakım lambaları
     this.lamp(8.5, H - 0.04, 1.0, 0xffaa44, 4.4, 10, true, false);
     this.lamp(13.0, H - 0.04, 1.0, 0xffaa44, 4.2, 10, false, false);
@@ -481,7 +509,8 @@ export class Level {
     this.leverPivot.rotation.x = -0.55;
     this.genBeaconMat.emissive.setHex(0x28ff70);
     this.genScreen.draw(['GÜÇ ÇIKIŞI: %100', 'DEPO IŞIKLARI: AÇILIYOR', 'GÜVENLİK KAPISI: AÇIK'], '#5aff9a', '#02150a', 'JENERATÖR AKTİF');
-    this.termScreen.draw(['GÜÇ: GERİ GELDİ', 'DEPO KAPISI: KİLİT AÇIK', 'UYARI: HAREKET ALGILANDI!', 'DEPOYA İLERLE'], '#ff5848', '#1a0403', 'SEKTÖR-7 — ALARM');
+    this.renderTerminalScreen();
+    this.setBoomBoxLit(true);
     this.securityDoor.setLocked(false);
     this.exitBeaconMat.emissive.setHex(0x28ff70);
     this.exitSignMat.emissive.setHex(0x30ff70);
@@ -590,6 +619,116 @@ export class Level {
     g.position.copy(pos);
     this.scene.add(g);
     return g;
+  }
+
+  private async loadFluentIcons(): Promise<void> {
+    if (typeof window === 'undefined') return;
+    const base = './icons/fluent';
+    const [lc, lo, wn] = await Promise.all([
+      loadSvgIcon(`${base}/ic_fluent_lock_closed_24_filled.svg`),
+      loadSvgIcon(`${base}/ic_fluent_lock_open_24_filled.svg`),
+      loadSvgIcon(`${base}/ic_fluent_warning_24_filled.svg`),
+    ]);
+    this.fluentIcons = { lockClosed: lc, lockOpen: lo, warning: wn };
+    this.fluentIconsLoaded = Boolean(lc && lo && wn);
+    this.renderTerminalScreen();
+  }
+
+  private renderTerminalScreen(): void {
+    if (!this.termScreen) return;
+    if (this.powerOn) {
+      this.termScreen.drawStatus(
+        'SEKTÖR-7 — ALARM',
+        '#ff6654',
+        '#170504',
+        [
+          { img: this.fluentIcons.lockOpen, color: '#5aff9a', text: 'DEPO KAPISI: KİLİT AÇIK' },
+          { img: this.fluentIcons.warning, color: '#ff5240', text: 'UYARI: HAREKET ALGILANDI!' },
+        ],
+        ['> ANA GÜÇ: AKTİF (%100)', '> GÖREV: DEPOYA İLERLE'],
+        '#ffd0b8',
+      );
+    } else if (this.terminalUsed) {
+      this.termScreen.drawStatus(
+        'SEKTÖR-7 — RAPOR',
+        '#6dffb0',
+        '#03160c',
+        [
+          { img: this.fluentIcons.warning, color: '#ffb844', text: 'HATA: ANA GÜÇ KESİK' },
+          { img: this.fluentIcons.lockClosed, color: '#ff5242', text: 'DEPO KAPISI: KİLİTLİ' },
+        ],
+        ['> BAKIM GEÇİDİNDEN İLERLE', '> JENERATÖRÜ ÇALIŞTIR'],
+        '#90ffc8',
+      );
+    } else {
+      this.termScreen.drawStatus(
+        'SEKTÖR-7 GÜVENLİK',
+        '#ffbe55',
+        '#140b03',
+        [
+          { img: this.fluentIcons.warning, color: '#ffaa33', text: 'DURUM: ANA GÜÇ KESİK' },
+          { img: this.fluentIcons.lockClosed, color: '#ff4b3a', text: 'DEPO KAPISI: KİLİTLİ' },
+        ],
+        ['> YEDEK: BAKIM GEÇİDİ ->', '> [E] TERMİNALİ İNCELE'],
+        '#f2c88c',
+      );
+    }
+  }
+
+  private loadBoomBox(x: number, y: number, z: number): void {
+    if (typeof window === 'undefined') return;
+    const loader = new GLTFLoader();
+    loader.load(
+      './models/BoomBox.glb',
+      (gltf) => {
+        const model = gltf.scene;
+        model.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        const maxHorizontal = Math.max(size.x, size.z, 0.001);
+        const scale = 0.56 / maxHorizontal;
+        model.scale.setScalar(scale);
+        model.updateMatrixWorld(true);
+        const scaledBox = new THREE.Box3().setFromObject(model);
+        const center = scaledBox.getCenter(new THREE.Vector3());
+        // Alt yüzü tezgâh üstüne (y) oturt ve koridora (-X) döndür
+        model.position.set(-center.x, -scaledBox.min.y, -center.z);
+        const wrapper = new THREE.Group();
+        wrapper.add(model);
+        wrapper.position.set(x, y, z);
+        wrapper.rotation.y = -Math.PI / 2;
+
+        this.boomboxEmissiveMats = [];
+        model.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) {
+            const sm = m as THREE.MeshStandardMaterial;
+            if (sm && (sm.emissiveMap || (sm.emissive && (sm.emissive.r + sm.emissive.g + sm.emissive.b) > 0))) {
+              this.boomboxEmissiveMats.push(sm);
+            }
+          }
+        });
+        this.scene.add(wrapper);
+        this.boomboxLoaded = true;
+        this.setBoomBoxLit(this.powerOn);
+      },
+      undefined,
+      (err) => console.warn('BoomBox.glb yüklenemedi:', err),
+    );
+  }
+
+  private setBoomBoxLit(on: boolean): void {
+    this.boomboxLit = on;
+    for (const m of this.boomboxEmissiveMats) {
+      m.emissiveIntensity = on ? 2.6 : 0;
+    }
+    if (this.boomboxLight) {
+      this.boomboxLight.intensity = on ? 1.8 : 0;
+    }
   }
 
   wakeAllInfected(): void {

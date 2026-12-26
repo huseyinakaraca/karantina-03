@@ -12,6 +12,7 @@ export class AudioEngine {
   volume = 0.7;
   private ambient: { stop: () => void } | null = null;
   private gen: { setLevel: (v: number) => void; stop: () => void; panner: PannerNode } | null = null;
+  private announcementBusyUntil = 0;
   private ambTimer = 4;
   private heart = 0;
 
@@ -206,6 +207,33 @@ export class AudioEngine {
     this.tone(t + 1.2, 'square', 880, 880, 0.3, 0.06, this.sfx);
   }
   lampOn(pos: V3): void { if (!this.ready()) return; const t = this.ctx!.currentTime, d = this.dest(pos, 5); this.noise(t, 0.05, 'highpass', 2000, 1, 0.4, d); this.tone(t, 'square', 100, 90, 0.12, 0.15, d); this.noise(t + 0.08, 0.12, 'highpass', 5000, 1, 0.12, d); }
+
+  /** Kısa, özgün tahliye anonsu (dikkat zili + radyo paraziti + anons ritmi). Tekrar çalınabilir. */
+  evacuationAnnouncement(pos: V3): void {
+    if (!this.ready()) return;
+    const c = this.ctx!, t = c.currentTime;
+    if (t < this.announcementBusyUntil) return;
+    this.announcementBusyUntil = t + 3.6;
+    const d = this.dest(pos, 5.5, 0.85);
+    // 3 tonlu PA dikkat zili
+    this.tone(t + 0.02, 'sine', 880, 880, 0.24, 0.32, d, 0.01);
+    this.tone(t + 0.28, 'sine', 660, 660, 0.24, 0.30, d, 0.01);
+    this.tone(t + 0.54, 'sine', 990, 990, 0.38, 0.34, d, 0.01);
+    // Telsiz/radyo bant geçişli parazit yatağı
+    this.noise(t + 0.92, 2.7, 'bandpass', 1450, 2.2, 0.12, d, 0.05, 1180);
+    // Konuşma kadansını andıran modüle edilmiş kısa PA vurguları
+    const pulses: [number, number, number][] = [
+      [1.00, 0.24, 210], [1.28, 0.18, 250], [1.50, 0.28, 195],
+      [1.86, 0.22, 235], [2.14, 0.26, 200], [2.46, 0.20, 240],
+      [2.72, 0.34, 185], [3.14, 0.26, 220],
+    ];
+    for (const [off, dur, f] of pulses) {
+      this.tone(t + off, 'sawtooth', f, f * 0.92, dur, 0.08, d, 0.02);
+      this.noise(t + off, dur, 'bandpass', 1100 + f, 3.0, 0.16, d, 0.02);
+    }
+    // Kapanış tık sesi
+    this.noise(t + 3.55, 0.06, 'highpass', 1800, 1.0, 0.22, d);
+  }
 
   /** Jeneratör: sürekli uğultu, konumsal. */
   generatorStart(pos: V3): void {

@@ -267,7 +267,25 @@ export function signTexture(title: string, sub: string, style: SignStyle, w = 51
   return t;
 }
 
-/** Terminal/monitör ekranı: tarama çizgili metin. Yeniden çizilebilir. */
+export interface ScreenIconItem {
+  img: HTMLImageElement | null;
+  color: string;
+  text: string;
+}
+
+/** Yerel SVG ikonunu HTMLImageElement olarak yükler (Node/Vitest ortamında null döner). */
+export function loadSvgIcon(url: string): Promise<HTMLImageElement | null> {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+/** Terminal/monitör ekranı: tarama çizgili metin ve renkli SVG ikon desteği. */
 export class ScreenCanvas {
   readonly canvas: HTMLCanvasElement;
   readonly texture: THREE.CanvasTexture;
@@ -286,6 +304,60 @@ export class ScreenCanvas {
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
     for (let i = 0; i < c.height; i += 4) ctx.fillRect(0, i, c.width, 1.5);
     this.texture.needsUpdate = true;
+  }
+  drawStatus(title: string, titleColor: string, bg: string, rows: ScreenIconItem[], footerLines: string[], footerColor: string): void {
+    const { ctx, canvas: c } = this;
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, c.width, c.height);
+    // Üst başlık çubuğu
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(0, 0, c.width, 52);
+    ctx.fillStyle = titleColor;
+    ctx.font = '700 26px "Courier New", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, 20, 27, c.width - 40);
+
+    let y = 72;
+    ctx.textBaseline = 'middle';
+    for (const row of rows) {
+      if (row.img) {
+        this.drawTintedIcon(row.img, 20, y, 42, row.color);
+      } else {
+        ctx.fillStyle = row.color;
+        ctx.fillRect(26, y + 8, 26, 26);
+      }
+      ctx.fillStyle = row.color;
+      ctx.font = '700 23px "Courier New", monospace';
+      ctx.fillText(row.text, 74, y + 21, c.width - 92);
+      y += 58;
+    }
+
+    // Alt ayırıcı ve bilgi satırları
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillRect(18, y + 6, c.width - 36, 2);
+    y += 22;
+    ctx.fillStyle = footerColor;
+    ctx.font = '600 20px "Courier New", monospace';
+    ctx.textBaseline = 'top';
+    for (const l of footerLines) {
+      ctx.fillText(l, 20, y, c.width - 40);
+      y += 28;
+    }
+
+    // CRT tarama çizgileri
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    for (let i = 0; i < c.height; i += 4) ctx.fillRect(0, i, c.width, 1.5);
+    this.texture.needsUpdate = true;
+  }
+  private drawTintedIcon(img: HTMLImageElement, x: number, y: number, size: number, color: string): void {
+    const off = document.createElement('canvas');
+    off.width = off.height = size;
+    const octx = off.getContext('2d');
+    if (!octx) return;
+    octx.drawImage(img, 0, 0, size, size);
+    octx.globalCompositeOperation = 'source-in';
+    octx.fillStyle = color;
+    octx.fillRect(0, 0, size, size);
+    this.ctx.drawImage(off, x, y);
   }
 }
 

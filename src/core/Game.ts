@@ -144,6 +144,13 @@ export class Game {
         return true;
       },
       onDoorMove: (pos, open) => this.audio.door(pos, open),
+      onBoomboxUse: (pos) => {
+        this.audio.evacuationAnnouncement(pos);
+        this.hud.toast(
+          'TAHLİYE ANONSU — SEKTÖR-7: Biyolojik sızıntı doğrulandı. Tüm personel Depo Çıkışı üzerinden tahliye noktasına ilerlesin.',
+          5.0,
+        );
+      },
     };
 
     if (this.isArena) {
@@ -603,6 +610,10 @@ export class Game {
           })),
           powerOn: this.level.powerOn,
           terminalUsed: this.level.terminalUsed,
+          fluentIconsLoaded: this.level instanceof Level ? this.level.fluentIconsLoaded : false,
+          boomboxLoaded: this.level instanceof Level ? this.level.boomboxLoaded : false,
+          boomboxLit: this.level instanceof Level ? this.level.boomboxLit : false,
+          boomboxPlayCount: this.level instanceof Level ? this.level.boomboxPlayCount : 0,
           securityDoorLocked: this.level.securityDoor.locked,
           securityDoorOpen: Number(this.level.securityDoor.open.toFixed(2)),
           maintenanceDoorOpen: Number(this.level.maintenanceDoor.open.toFixed(2)),

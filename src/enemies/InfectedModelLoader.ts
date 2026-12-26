@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { upgradeDoctorModel } from './DoctorUpgrader';
 
 export type InfectedType = 'slow' | 'fast' | 'heavy' | 'screamer';
 
@@ -82,6 +83,12 @@ interface CachedEntry {
 
 const cache = new Map<InfectedType, CachedEntry>();
 let loadPromise: Promise<boolean> | null = null;
+let legacyDoctorMode = false;
+
+/** Geliştirme alanında eski/yeni doktor karşılaştırması için (yalnızca DEV). */
+export function setLegacyDoctorMode(legacy: boolean): void {
+  legacyDoctorMode = Boolean(import.meta.env.DEV && legacy);
+}
 
 /**
  * 4 tesis uyumlu Polyfork (CC BY 4.0) GLB modelini paralel yükler ve ayak/boy normalizasyonu yapar.
@@ -145,33 +152,38 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
   );
   model.position.y = entry.normOffsetY * vis.scale[1];
 
-  const materials: THREE.MeshStandardMaterial[] = [];
-  model.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
+  let materials: THREE.MeshStandardMaterial[] = [];
+  if (type === 'slow' && !legacyDoctorMode) {
+    // Yavaş enfekte doktor: yumuşak kıvrımlı normaller + UV + özgün PBR cilt/önlük/kart dokuları
+    materials = upgradeDoctorModel(model);
+  } else {
+    model.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
 
-    const orig = mesh.material;
-    const process = (m: THREE.Material): THREE.MeshStandardMaterial => {
-      const c = m.clone() as THREE.MeshStandardMaterial;
-      if (c.color) c.color.multiply(new THREE.Color(vis.tint));
-      c.roughness = vis.rough;
-      c.metalness = 0.04;
-      c.flatShading = false;
-      // Karanlıkta düz kırmızı/neon siluet oluşmaması için tüm gövde emissive sıfırlandı
-      if (c.emissive) {
-        c.emissive.setHex(0x000000);
-        c.emissiveIntensity = 0;
-      }
-      materials.push(c);
-      return c;
-    };
+      const orig = mesh.material;
+      const process = (m: THREE.Material): THREE.MeshStandardMaterial => {
+        const c = m.clone() as THREE.MeshStandardMaterial;
+        if (c.color) c.color.multiply(new THREE.Color(vis.tint));
+        c.roughness = vis.rough;
+        c.metalness = 0.04;
+        c.flatShading = false;
+        // Karanlıkta düz kırmızı/neon siluet oluşmaması için tüm gövde emissive sıfırlandı
+        if (c.emissive) {
+          c.emissive.setHex(0x000000);
+          c.emissiveIntensity = 0;
+        }
+        materials.push(c);
+        return c;
+      };
 
-    if (Array.isArray(orig)) mesh.material = orig.map(process);
-    else if (orig) mesh.material = process(orig);
-  });
+      if (Array.isArray(orig)) mesh.material = orig.map(process);
+      else if (orig) mesh.material = process(orig);
+    });
+  }
 
   root.add(model);
 

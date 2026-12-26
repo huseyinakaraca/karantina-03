@@ -11,7 +11,7 @@ import { TestArena } from '../world/TestArena';
 import { HUD, ScreenMode } from '../ui/HUD';
 import { loadSettings, saveSettings, Settings } from '../save/Save';
 import { Infected, WorldCtx } from '../enemies/Infected';
-import { isInfectedGlbLoaded, preloadInfectedModel } from '../enemies/InfectedModelLoader';
+import { isInfectedGlbLoaded, preloadInfectedModel, setLegacyDoctorMode } from '../enemies/InfectedModelLoader';
 
 const FIXED_DT = 1 / 60;
 type ActiveWorld = Level | TestArena;
@@ -89,8 +89,12 @@ export class Game {
       onSettingsChange: (s) => this.applySettings(s),
     });
 
-    const startArena = import.meta.env.DEV && new URLSearchParams(window.location.search).get('arena') === '1';
-    this.buildWorld(startArena);
+    const qs = new URLSearchParams(window.location.search);
+    const arenaParam = qs.get('arena');
+    const startArena = import.meta.env.DEV && (arenaParam === '1' || arenaParam === 'doctor');
+    const doctor4x = import.meta.env.DEV && arenaParam === 'doctor';
+    if (import.meta.env.DEV && qs.get('legacy') === '1') setLegacyDoctorMode(true);
+    this.buildWorld(startArena, doctor4x);
 
     // GLB enfekte modelini yükle ve sahnedeki tüm enfektelere bağla
     void preloadInfectedModel('./models/infected.glb').then((ok) => {
@@ -109,7 +113,7 @@ export class Game {
     this.raf = requestAnimationFrame((ts) => this.loop(ts));
   }
 
-  private buildWorld(arenaMode: boolean): void {
+  private buildWorld(arenaMode: boolean, doctor4x = false): void {
     this.isArena = Boolean(import.meta.env.DEV && arenaMode);
     if (this.level) {
       this.weaponView?.clearCasings();
@@ -168,7 +172,7 @@ export class Game {
           this.audio.beep(true);
           this.hud.toast('Enfekteler yeniden canlandırıldı.', 2.0);
         },
-      });
+      }, doctor4x);
       this.player = new Player(0, 2.2, 0);
       this.objective = 'DEV TEST ALANI — 1–4 Silah Değiştir · E İkmal';
     } else {

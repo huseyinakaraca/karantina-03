@@ -37,7 +37,11 @@ export class TestArena {
   private bloodTex: THREE.CanvasTexture;
   private sparkTex: THREE.CanvasTexture;
 
-  constructor(private mats: Materials, private events: LevelEvents & { onRefillAmmo?(): void; onRespawnEnemies?(): void }) {
+  constructor(
+    private mats: Materials,
+    private events: LevelEvents & { onRefillAmmo?(): void; onRespawnEnemies?(): void },
+    private doctorCompare4x = false,
+  ) {
     this.scene.background = new THREE.Color(0x0c1316);
     this.scene.fog = new THREE.FogExp2(0x0c1316, 0.022);
 
@@ -160,12 +164,19 @@ export class TestArena {
   respawnEnemies(): void {
     for (const inf of this.infected) this.scene.remove(inf.root);
     this.infected = [];
-    const defs: [number, number, InfectedType][] = [
-      [-4.2, -7.8, 'slow'],
-      [-1.4, -7.8, 'fast'],
-      [1.4, -7.8, 'heavy'],
-      [4.2, -7.8, 'screamer'],
-    ];
+    const defs: [number, number, InfectedType][] = this.doctorCompare4x
+      ? [
+          [-4.2, -7.8, 'slow'],
+          [-1.4, -7.8, 'slow'],
+          [1.4, -7.8, 'slow'],
+          [4.2, -7.8, 'slow'],
+        ]
+      : [
+          [-4.2, -7.8, 'slow'],
+          [-1.4, -7.8, 'fast'],
+          [1.4, -7.8, 'heavy'],
+          [4.2, -7.8, 'screamer'],
+        ];
     defs.forEach(([x, z, t], i) => {
       const inf = new Infected(i, x, z, Math.PI, i % 3, t); // Oyuncuya (+Z) bakar
       this.infected.push(inf);

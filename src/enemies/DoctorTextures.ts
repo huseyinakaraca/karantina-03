@@ -61,7 +61,8 @@ function heightToNormal(height: Float32Array, w: number, h: number, strength: nu
 export function getDoctorPbrMaps(): DoctorPbrMaps {
   if (cachedMaps) return cachedMaps;
 
-  const S = 512;
+  // 256px: 4x hızlı CPU üretimi ve GPU yüklemesi, mipmap + 8x anizotropi ile 1m'de okunaklı
+  const S = 256;
   const [skinC, skinCtx] = makeCanvas(S, S);
   const [skinRC, skinRCtx] = makeCanvas(S, S);
   const skinCol = new Uint8ClampedArray(S * S * 4);
@@ -318,7 +319,8 @@ function buildInfectedSkin(opts: {
   lesionBoost: number;
   bloodBoost: number;
 }): PbrTriple {
-  const S = 512;
+  // 256px: 4x hızlı CPU üretimi ve GPU yüklemesi, mipmap + 8x anizotropi ile 1m'de okunaklı
+  const S = 256;
   const [c, ctx] = makeCanvas(S, S);
   const [rc, rctx] = makeCanvas(S, S);
   const col = new Uint8ClampedArray(S * S * 4);

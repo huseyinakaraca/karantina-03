@@ -87,6 +87,8 @@ interface CachedEntry {
   gltf: GLTF;
   normScale: number;
   normOffsetY: number;
+  upgraded: boolean;
+  materials: THREE.MeshStandardMaterial[];
 }
 
 const cache = new Map<InfectedType, CachedEntry>();
@@ -123,7 +125,15 @@ export function preloadInfectedModel(_unusedUrl?: string): Promise<boolean> {
               const h = size.y > 0.01 ? size.y : 1;
               const normScale = 1.76 / h;
               const normOffsetY = -box.min.y * normScale;
-              cache.set(type, { gltf, normScale, normOffsetY });
+              // Prototipi YALNIZCA BİR KEZ yükselt (10 düşman için tekrar computeCreasedSmoothNormals çalışmaz!)
+              let upgraded = false;
+              let materials: THREE.MeshStandardMaterial[] = [];
+              if (!(type === 'slow' && legacyDoctorMode)) {
+                const up = upgradeInfectedModel(gltf.scene, type);
+                upgraded = true;
+                materials = up.materials;
+              }
+              cache.set(type, { gltf, normScale, normOffsetY, upgraded, materials });
               resolve(true);
             },
             undefined,
@@ -161,14 +171,12 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
   model.position.y = entry.normOffsetY * vis.scale[1];
 
   let materials: THREE.MeshStandardMaterial[] = [];
-  let jawMorphMesh: THREE.Mesh | null = null;
+  const jawMorphMesh: THREE.Mesh | null = null;
   let jawPivot: THREE.Group | null = null;
-  if (!(type === 'slow' && legacyDoctorMode)) {
-    // Tüm 4 enfekte türü Doktor V2 kalitesine yükseltilir (yumuşak normaller, UV, PBR, çene morph/menteşe)
-    const up = upgradeInfectedModel(model, type);
-    materials = up.materials;
-    jawMorphMesh = up.jawMorphMesh;
-    jawPivot = up.jawPivot ?? null;
+  if (entry.upgraded) {
+    // Önceden yükseltilmiş geometri, UV ve malzemeler paylaşılır; yalnızca klonlanan çene menteşesi bulunur
+    materials = entry.materials;
+    jawPivot = (model.getObjectByName('ScreamerJawPivot') as THREE.Group | undefined) ?? null;
   } else {
     model.traverse((obj) => {
       const mesh = obj as THREE.Mesh;

@@ -48,6 +48,8 @@ export class Game {
   private fpsFrames = 0;
   private fps = 60;
   private frameMs = 16.6;
+  private recentFrameSamples: { t: number; ms: number }[] = [];
+  private worst10sMs = 16.6;
   private lockWanted = false;
   private raf = 0;
   private shotBlockSprint = 0;
@@ -101,9 +103,12 @@ export class Game {
     if (import.meta.env.DEV && qs.get('legacy') === '1') setLegacyDoctorMode(true);
     this.buildWorld(startArena, doctor4x);
 
-    // GLB enfekte modelini yükle ve sahnedeki tüm enfektelere bağla
+    // GLB enfekte modelini yükle, sahnedeki tüm enfektelere bağla ve gölgelendiricileri önceden derle
     void preloadInfectedModel('./models/infected.glb').then((ok) => {
-      if (ok && this.level) this.level.attachGlbToAll();
+      if (ok && this.level) {
+        this.level.attachGlbToAll();
+        this.precompileShaders();
+      }
     });
 
     if (startArena) {
@@ -258,6 +263,7 @@ export class Game {
     this.camera.add(this.weaponView.root, this.flashlight, this.flashTarget);
     this.level.scene.add(this.camera);
     this.applyGraphicsProfile(this.settings.graphics);
+    this.precompileShaders();
 
     this.elapsed = 0;
     this.kills = 0;
@@ -421,11 +427,23 @@ export class Game {
     return true;
   }
 
+  /** Oyun sırasında ani WebGL shader derleme takılmalarını (onFirstUse) önlemek için sahneyi önceden derler. */
+  private precompileShaders(): void {
+    if (!this.level || !this.flashlight) return;
+    const prevInt = this.flashlight.intensity;
+    this.flashlight.intensity = this.isArena ? 6.2 : 11.2;
+    this.renderer.compile(this.level.scene, this.camera);
+    this.flashlight.intensity = prevInt;
+  }
+
   startGame(arena = false): void {
     this.audio.init();
     this.audio.startAmbient();
     this.audio.resume();
-    this.buildWorld(arena);
+    // Menüdeki mevcut temiz ana bölümü gereksiz yere yıkıp yeniden derleme (takılma önler)
+    if (arena !== this.isArena || this.elapsed > 0 || !this.level) {
+      this.buildWorld(arena);
+    }
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
@@ -709,13 +727,35 @@ export class Game {
     const dt = Math.min(0.05, Math.max(0.0001, rawDt));
     this.time += dt;
 
+    const rawMs = rawDt * 1000;
+    if (rawMs > 0 && rawMs < 2000) {
+      this.recentFrameSamples.push({ t: this.time, ms: rawMs });
+      const cutoff = this.time - 10;
+      while (this.recentFrameSamples.length > 0 && this.recentFrameSamples[0].t < cutoff) {
+        this.recentFrameSamples.shift();
+      }
+      let mx = 0;
+      for (const s of this.recentFrameSamples) if (s.ms > mx) mx = s.ms;
+      this.worst10sMs = mx;
+    }
+
     this.fpsAcc += rawDt;
     this.fpsFrames++;
     if (this.fpsAcc >= 0.4) {
       this.fps = this.fpsFrames / this.fpsAcc;
       this.frameMs = (this.fpsAcc / this.fpsFrames) * 1000;
       this.fpsAcc = 0; this.fpsFrames = 0;
-      this.hud.updatePerf(this.fps, this.frameMs, this.renderer.info.render.calls, this.renderer.info.render.triangles);
+      const resStr = `${this.renderer.domElement.width}x${this.renderer.domElement.height}`;
+      this.hud.updatePerf(
+        this.fps,
+        this.frameMs,
+        this.worst10sMs,
+        this.renderer.info.render.calls,
+        this.renderer.info.render.triangles,
+        resStr,
+        this.rendererName,
+        this.settings.graphics,
+      );
     }
 
     if (this.input.hit('F3')) this.hud.togglePerf();

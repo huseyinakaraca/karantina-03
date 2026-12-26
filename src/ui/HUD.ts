@@ -395,9 +395,23 @@ export class HUD {
     this.perfEl.classList.toggle('show', this.perfVisible);
   }
 
-  updatePerf(fps: number, frameMs: number, calls: number, tris: number): void {
+  updatePerf(
+    fps: number,
+    frameMs: number,
+    worst10sMs: number,
+    calls: number,
+    tris: number,
+    renderRes: string,
+    gpuName: string,
+    profile: string,
+  ): void {
     if (!this.perfVisible) return;
-    this.perfEl.textContent = `FPS: ${fps.toFixed(0)} (${frameMs.toFixed(1)} ms)\nDraw: ${calls} | Tri: ${tris}`;
+    const shortGpu = gpuName.length > 54 ? `${gpuName.slice(0, 54)}…` : gpuName;
+    this.perfEl.textContent =
+      `FPS: ${fps.toFixed(0)} (${frameMs.toFixed(1)} ms) | 10sn Max: ${worst10sMs.toFixed(1)} ms\n` +
+      `Çözünürlük: ${renderRes} (DPR ${window.devicePixelRatio.toFixed(2)}) | Profil: ${profile}\n` +
+      `GPU: ${shortGpu}\n` +
+      `Draw: ${calls} | Tri: ${tris}`;
   }
 
   update(dt: number, s: HudState, time: number): void {

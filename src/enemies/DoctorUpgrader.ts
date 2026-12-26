@@ -687,6 +687,7 @@ function upgradeScreamerModel(model: THREE.Object3D): UpgradeResult {
 
     // Menteşeli 3B alt çene (çığlık hazırlığında aşağı açılır)
     jawPivot = new THREE.Group();
+    jawPivot.name = 'ScreamerJawPivot';
     jawPivot.position.set(0, 0.032, 0.022);
     const lowerJaw = new THREE.Mesh(new THREE.SphereGeometry(0.056, 14, 10), skinMat);
     lowerJaw.scale.set(0.94, 0.78, 1.05);

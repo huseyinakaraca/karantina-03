@@ -1,4 +1,4 @@
-/** Klavye + fare girdisi, Pointer Lock. */
+/** Klavye + fare girdisi ve Pointer Lock yöneticisi. */
 export class Input {
   keys = new Set<string>();
   pressed = new Set<string>();
@@ -10,6 +10,7 @@ export class Input {
   locked = false;
   onLockChange?: (locked: boolean) => void;
   onLockError?: () => void;
+  onFocusLoss?: () => void;
 
   constructor(private el: HTMLElement) {
     window.addEventListener('keydown', (e) => {
@@ -18,46 +19,89 @@ export class Input {
       this.keys.add(e.code); this.pressed.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => { this.keys.clear(); this.mouseButtons.clear(); });
+    window.addEventListener('blur', () => {
+      this.clearAll();
+      this.onFocusLoss?.();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.clearAll();
+        this.onFocusLoss?.();
+      }
+    });
     window.addEventListener('mousedown', (e) => {
-      if ((e.target as HTMLElement)?.closest('button, input, .overlay')) return;
+      // Yalnızca oyun canvas'ı kilitliyken ateş/nişan girdisi kabul edilir (menü tıklaması ateş etmez)
+      if (!this.isLocked) return;
+      if ((e.target as HTMLElement)?.closest('button, input, select, .overlay')) return;
       this.mouseButtons.add(e.button); this.mousePressed.add(e.button);
     });
     window.addEventListener('mouseup', (e) => this.mouseButtons.delete(e.button));
     window.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('mousemove', (e) => {
-      if (!this.locked) return;
-      // Tarayıcı pointer-lock sıçrama anomalilerini filtrele, ham piksel oranını koru
+      if (!this.isLocked) return;
+      // Tarayıcı pointer-lock sıçrama anomalilerini filtrele, movementX/movementY kullan
       if (Math.abs(e.movementX) < 350 && Math.abs(e.movementY) < 350) {
         this.dx += e.movementX; this.dy += e.movementY;
       }
     });
     window.addEventListener('wheel', (e) => {
-      if (!this.locked) return;
+      if (!this.isLocked) return;
       if (e.deltaY !== 0) this.wheelDelta += Math.sign(e.deltaY);
     }, { passive: true });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.el;
-      if (!this.locked) { this.keys.clear(); this.mouseButtons.clear(); }
+      if (!this.locked) this.clearAll();
       this.onLockChange?.(this.locked);
     });
-    document.addEventListener('pointerlockerror', () => this.onLockError?.());
+    document.addEventListener('pointerlockerror', () => {
+      this.locked = false;
+      this.clearAll();
+      this.onLockError?.();
+    });
   }
 
-  lock(): void {
-    const opts = { unadjustedMovement: true } as unknown as undefined;
+  /** Gerçek tarayıcı Pointer Lock durumunu anlık doğrular. */
+  get isLocked(): boolean {
+    return document.pointerLockElement === this.el;
+  }
+
+  /**
+   * Doğrudan kullanıcı tıklama olayı içinde, araya await/yükleme girmeden senkron çağrılmalıdır.
+   * Başarısız olursa onLockError tetiklenir.
+   */
+  lock(): boolean {
+    if (this.isLocked) {
+      this.locked = true;
+      return true;
+    }
+    if (typeof this.el.requestPointerLock !== 'function') {
+      this.onLockError?.();
+      return false;
+    }
     try {
-      const p = (this.el.requestPointerLock as (o?: unknown) => Promise<void> | void)({ unadjustedMovement: true });
-      if (p && typeof (p as Promise<void>).catch === 'function') {
-        (p as Promise<void>).catch(() => {
-          // ham fare girdisi desteklenmiyorsa normal kilide düş
-          try { void (this.el.requestPointerLock as () => void)(); } catch { /* yoksay */ }
+      const res = (this.el.requestPointerLock as () => Promise<void> | void)();
+      if (res && typeof (res as Promise<void>).catch === 'function') {
+        (res as Promise<void>).catch(() => {
+          this.locked = false;
+          this.clearAll();
+          this.onLockError?.();
         });
       }
-    } catch { this.el.requestPointerLock(); }
-    void opts;
+      return true;
+    } catch {
+      this.locked = false;
+      this.clearAll();
+      this.onLockError?.();
+      return false;
+    }
   }
-  unlock(): void { if (document.pointerLockElement) document.exitPointerLock(); }
+
+  unlock(): void {
+    if (document.pointerLockElement) {
+      try { document.exitPointerLock(); } catch { /* yoksay */ }
+    }
+    this.locked = false;
+  }
 
   down(code: string): boolean { return this.keys.has(code); }
   hit(code: string): boolean { return this.pressed.has(code); }
@@ -66,6 +110,6 @@ export class Input {
 
   /** Kare sonunda çağrılır. */
   endFrame(): void { this.pressed.clear(); this.mousePressed.clear(); this.dx = 0; this.dy = 0; this.wheelDelta = 0; }
-  /** Menü / yeniden başlatma geçişlerinde bekleyen tüm girişleri temizler. */
+  /** Menü / duraklatma / yeniden başlatma geçişlerinde bekleyen tüm girişleri temizler. */
   clearAll(): void { this.keys.clear(); this.pressed.clear(); this.mouseButtons.clear(); this.mousePressed.clear(); this.dx = 0; this.dy = 0; this.wheelDelta = 0; }
 }

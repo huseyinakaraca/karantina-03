@@ -80,8 +80,21 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.05, 80);
     this.input = new Input(canvas);
     this.input.onLockChange = (locked) => {
-      if (!locked && this.mode === 'playing' && this.lockWanted) {
-        this.pauseGame();
+      if (locked) {
+        this.hud.setLockRetryPrompt(false);
+        this.input.clearAll();
+      } else if (this.mode === 'playing' && this.lockWanted) {
+        this.pauseGame(false);
+      }
+    };
+    this.input.onLockError = () => {
+      if (this.mode === 'playing' && this.lockWanted) {
+        this.pauseGame(true);
+      }
+    };
+    this.input.onFocusLoss = () => {
+      if (this.mode === 'playing') {
+        this.pauseGame(false);
       }
     };
 
@@ -368,9 +381,11 @@ export class Game {
     );
   }
 
-  continueFromCheckpoint(): boolean {
+  continueFromCheckpoint(fromUserClick = true): boolean {
     const cp = loadCheckpoint();
     if (!cp) return false;
+    // Doğrudan tıklama olayı içinde, hiçbir yükleme/await olmadan önce Pointer Lock iste
+    if (fromUserClick) this.input.lock();
     this.audio.init();
     this.audio.startAmbient();
     this.audio.resume();
@@ -420,9 +435,9 @@ export class Game {
 
     this.input.clearAll();
     this.mode = 'playing';
-    this.lockWanted = true;
+    this.lockWanted = fromUserClick;
+    this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
-    this.input.lock();
     this.hud.toast('Son kayıt yüklendi.', 2.2);
     return true;
   }
@@ -437,6 +452,8 @@ export class Game {
   }
 
   startGame(arena = false): void {
+    // Tıklama jesti kaybolmadan hemen önce senkron Pointer Lock iste
+    this.input.lock();
     this.audio.init();
     this.audio.startAmbient();
     this.audio.resume();
@@ -447,27 +464,31 @@ export class Game {
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
+    this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
-    this.input.lock();
   }
 
   resumeGame(): void {
+    this.input.lock();
     this.audio.resume();
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
+    this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
-    this.input.lock();
   }
 
-  pauseGame(): void {
+  pauseGame(lockFailed = false): void {
     this.mode = 'paused';
     this.lockWanted = false;
+    this.input.clearAll();
     this.input.unlock();
+    this.hud.setLockRetryPrompt(lockFailed);
     this.hud.setMode('paused');
   }
 
   restartGame(): void {
+    this.input.lock();
     this.audio.stopAmbient();
     this.audio.init();
     this.audio.startAmbient();
@@ -476,9 +497,9 @@ export class Game {
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
+    this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
     this.hud.toast('Görev yeniden başlatıldı.', 2.2);
-    this.input.lock();
   }
 
   goToMenu(): void {
@@ -663,7 +684,7 @@ export class Game {
       else if (this.input.hit('Digit4')) this.weapons.select(3);
       else if (this.input.wheelDelta !== 0) this.weapons.cycle(this.input.wheelDelta);
 
-      const wantFire = activeSpec.auto ? this.input.mouseDown(0) : this.input.mouseHit(0);
+      const wantFire = this.input.isLocked && (activeSpec.auto ? this.input.mouseDown(0) : this.input.mouseHit(0));
       if (wantFire) this.weapons.tryFire();
       if (this.input.hit('KeyR')) this.weapons.tryReload();
     }
@@ -776,7 +797,9 @@ export class Game {
     } else if (this.mode === 'playing') {
       this.weaponView.root.visible = true;
       this.flashlight.intensity = this.player.flashlightOn ? (this.isArena ? 6.2 : 11.2) : 0;
-      const lookDelta = this.player.applyLook(this.input.dx, this.input.dy, this.settings.sensitivity);
+      const lookDelta = this.input.isLocked
+        ? this.player.applyLook(this.input.dx, this.input.dy, this.settings.sensitivity)
+        : { dYaw: 0, dPitch: 0 };
       this.recoil.onPlayerLook(lookDelta.dYaw, lookDelta.dPitch);
 
       this.acc = Math.min(0.1, this.acc + dt);
@@ -922,7 +945,7 @@ export class Game {
       setAds: (on: boolean) => { this.forceAds = on; },
       setFlashlight: (on: boolean) => { this.player.flashlightOn = on; },
       wakeEnemy: (idx: number) => { this.level.infected[idx]?.wake(0); },
-      continueCheckpoint: () => this.continueFromCheckpoint(),
+      continueCheckpoint: () => this.continueFromCheckpoint(false),
       setGraphicsProfile: (profile: GraphicsProfile) => {
         const p: GraphicsProfile = profile === 'low' || profile === 'high' ? profile : 'medium';
         this.applySettings({ ...this.settings, graphics: p, shadows: p !== 'low' });

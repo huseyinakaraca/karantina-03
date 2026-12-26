@@ -60,6 +60,8 @@ export class HUD {
   private perfEl!: HTMLElement;
   private menuEl!: HTMLElement;
   private pauseEl!: HTMLElement;
+  private pauseLockNotice!: HTMLElement;
+  private pauseResumeBtn!: HTMLElement;
   private settingsEl!: HTMLElement;
   private controlsEl!: HTMLElement;
   private deadEl!: HTMLElement;
@@ -147,6 +149,7 @@ export class HUD {
         <div class="panel">
           <div class="tag">DURAKLATILDI</div>
           <h2>SEKTÖR-7</h2>
+          <p class="desc" id="pause-lock-notice" style="display:none;color:#ffb84d;margin-bottom:12px">Fare kilidi etkinleştirilemedi. Devam etmek için aşağıdaki düğmeye tıkla.</p>
           <div class="btn-col">
             <button class="btn primary" id="btn-resume">Devam Et</button>
             <button class="btn" id="btn-pause-settings">Ayarlar</button>
@@ -273,6 +276,8 @@ export class HUD {
     this.perfEl = q('#hud-perf');
     this.menuEl = q('#scr-menu');
     this.pauseEl = q('#scr-pause');
+    this.pauseLockNotice = q('#pause-lock-notice');
+    this.pauseResumeBtn = q('#btn-resume');
     this.settingsEl = q('#scr-settings');
     this.controlsEl = q('#scr-controls');
     this.deadEl = q('#scr-dead');
@@ -341,6 +346,11 @@ export class HUD {
   private showSub(which: 'settings' | 'controls'): void {
     this.hideAllOverlays();
     (which === 'settings' ? this.settingsEl : this.controlsEl).classList.add('active');
+  }
+
+  setLockRetryPrompt(show: boolean): void {
+    this.pauseLockNotice.style.display = show ? '' : 'none';
+    this.pauseResumeBtn.textContent = show ? 'Oyuna dönmek için tıkla' : 'Devam Et';
   }
 
   setMode(mode: ScreenMode): void {

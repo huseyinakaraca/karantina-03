@@ -4,10 +4,28 @@ Terk edilmiş bir araştırma tesisinde geçen, TypeScript, Three.js (WebGL 2), 
 
 ![SEKTÖR-7 Oynanış](docs/screens/03-combat-after.png)
 
+## Bitirmemize kalanlar
+
+- [x] Oynanabilir başlangıç bölümü ve jeneratör görevi
+- [ ] Oyuncu hareketleri, dört silah ve geri tepme *(otomatik testler geçti; fiziksel fare oynanış hissi manuel test bekliyor)*
+- [x] Silah, eldiven ve fener ışığının görsel iyileştirmeleri
+- [x] Dört enfektenin görünümü ve animasyonları
+- [ ] Tam tesis haritası, hikâye ve iki tahliye rotası *(iki rota doğrulandı; 15–25 dk ilk oynayış süresi gerçek oyuncuyla ölçülmedi)*
+- [x] Kaynak dengesi, kontrol noktaları ve Devam Et
+- [ ] Çevre, ses, HUD ve grafik ayarları *(üç grafik profili ve 4. aşama cilası bekleniyor)*
+- [ ] Performans ve indirme boyutu optimizasyonu *(10,6 MB Boom Box sıkıştırması ve yoğun çatışma ölçümü bekleniyor)*
+- [ ] Bağımsız oyuncu testi ve hata düzeltmeleri
+- [ ] GitHub Pages’te oynanabilir ön sürüm *(kullanıcı onayı bekleniyor)*
+- [ ] Yayındaki sürümün masaüstü tarayıcı testi
+- [ ] v1.0.0 final sürümü ve portföy sunumu *(kullanıcı onayı bekleniyor)*
+
+**Sıradaki iş:** 4. aşama kapsamında `public/models/BoomBox.glb` (`10,6 MB`) modelini optimize etmek, üç grafik profili eklemek ve yoğun çatışmadaki kare süreleriyle toplam indirme boyutunu ölçmek — ayrıntılar için [ROADMAP.md](ROADMAP.md).
+
 ## Geliştirme Durumu
 - **1. Aşama (Tamamlandı):** Oynanabilir 3–5 dakikalık başlangıç bölümü (güvenlik noktası, çatlak camlı gözlem alanı, terminal, bakım geçidi, jeneratör odası ve sıralı aydınlatmalı karanlık depo), çarpışma/A* yol bulma, Pointer Lock, Türkçe menü/HUD ve Web Audio sentez motoru.
-- **2. Aşama (Tamamlandı):** İskelet animasyonlu GLB enfekte modeli (Polyfork, CC BY 4.0), 4 enfekte türü (`Yavaş`, `Hızlı`, `Dayanıklı`, `Özel Çığlıkçı` + kesilebilir çığlık hazırlığı), 4 özgün silah (`Tabanca`, `Pompalı Tüfek`, `Hafif Makineli`, `Taktik Tüfek`), pompalıda tek tek fişek yükleme ve ateşle kesme, koşu dayanıklılığı ve yalnızca `DEV` modunda erişilen test alanı.
-- **3. Aşama:** Planlanmadı / başlanmadı.
+- **2. Aşama (Tamamlandı — fiziksel fare manuel testi hariç):** İskelet animasyonlu 4 GLB enfekte türü (`Yavaş`, `Hızlı`, `Dayanıklı`, `Özel Çığlıkçı` + kesilebilir çığlık hazırlığı), ortak PBR cilt/kıyafet yükseltmesi, 4 özgün silah (`Tabanca`, `Pompalı Tüfek`, `Hafif Makineli`, `Taktik Tüfek`), eldivenli eller, silah/fener ışıklandırma düzeltmeleri, koşu dayanıklılığı ve `DEV` test alanı.
+- **3. Aşama (Tamamlandı — gerçek oyuncu süre ölçümü hariç):** İki rotalı genişletilmiş depo, araştırma kanadı (karantina kaydı ve çığlıkçı karşılaşması), başlangıca dönen bakım kestirmesi, gürültülü/sessiz iki tahliye rotası, silah keşfi, zırh ve otomatik kayıt/Devam Et sistemi.
+- **4. ve 5. Aşama:** Planlandı; ayrıntılı takip için [ROADMAP.md](ROADMAP.md).
 
 ## Kurulum ve Çalıştırma
 ```bash

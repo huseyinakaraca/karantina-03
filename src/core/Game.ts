@@ -5,6 +5,7 @@ import { Input } from './Input';
 import { Player } from '../player/Player';
 import { WeaponManager } from '../weapons/WeaponManager';
 import { WeaponView } from '../weapons/WeaponView';
+import { isShotgunGlbLoaded, preloadShotgunGlb } from '../weapons/ShotgunGlbLoader';
 import { RecoilSystem } from '../weapons/Recoil';
 import { Level, LevelEvents } from '../world/Level';
 import { TestArena } from '../world/TestArena';
@@ -160,8 +161,12 @@ export class Game {
     await yieldFrame();
 
     const tGlb = performance.now();
-    const glbOk = await preloadInfectedModel('./models/infected.glb');
+    const [glbOk, sgGlbOk] = await Promise.all([
+      preloadInfectedModel('./models/infected.glb'),
+      preloadShotgunGlb('./models/fps/s7-shotgun.glb'),
+    ]);
     if (glbOk && this.level) this.level.attachGlbToAll();
+    if (sgGlbOk && this.weaponView) this.weaponView.attachShotgunGlb();
     this.loadTimings.glbMs = Math.round(performance.now() - tGlb);
 
     this.hud.setLoadingStage('Işıklar hazırlanıyor...');
@@ -505,6 +510,7 @@ export class Game {
     if (!this.level || !this.flashlight) return;
     const prevInt = this.flashlight.intensity;
     this.flashlight.intensity = this.isArena ? 6.2 : 11.2;
+    this.weaponView?.setAllVisibleForPrecompile(true);
     try {
       if (typeof this.renderer.compileAsync === 'function') {
         await this.renderer.compileAsync(this.level.scene, this.camera);
@@ -512,6 +518,7 @@ export class Game {
         this.renderer.compile(this.level.scene, this.camera);
       }
     } finally {
+      this.weaponView?.setAllVisibleForPrecompile(false);
       this.flashlight.intensity = prevInt;
     }
   }
@@ -962,6 +969,8 @@ export class Game {
           graphicsProfile: this.settings.graphics,
           renderResolution: `${this.renderer.domElement.width}x${this.renderer.domElement.height}`,
           glbLoaded: isInfectedGlbLoaded(),
+          shotgunGlbLoaded: isShotgunGlbLoaded(),
+          shotgunGlbActive: this.weaponView?.isUsingShotgunGlb() ?? false,
           player: {
             x: Number(this.player.x.toFixed(2)),
             y: Number(this.player.y.toFixed(2)),

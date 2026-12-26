@@ -1,4 +1,5 @@
 import { operatorHand, serviceSlide } from './Operator';
+import { cloneShotgunGlb } from './ShotgunGlbLoader';
 import * as THREE from 'three';
 import type { Materials } from '../assets/Materials';
 import { muzzleFlashTexture } from '../assets/ProceduralTextures';
@@ -23,13 +24,13 @@ interface RigHandle {
   slide?: THREE.Group;
   mag?: THREE.Group;
   magRest?: THREE.Vector3;
-  pump?: THREE.Group;
+  pump?: THREE.Object3D;
   pumpRestZ?: number;
-  shellMesh?: THREE.Mesh;
-  leftHand: THREE.Group;
+  shellMesh?: THREE.Object3D;
+  leftHand: THREE.Object3D;
   leftRest: THREE.Vector3;
   leftRestRot: THREE.Euler;
-  rightHand: THREE.Group;
+  rightHand: THREE.Object3D;
 }
 
 /** Yuvarlatılmış kenarlı (beveled) kutu geometrisi — kutu hissini kırar. */
@@ -73,6 +74,9 @@ export class WeaponView {
   private pumpAnim = 0;
   private adsAlpha = 0;
   private sprintAlpha = 0;
+  private shotgunGlbActive = false;
+  private shotgunLeftPos = new THREE.Vector3();
+  private shotgunLeftInit = false;
 
   private casings: Casing[] = [];
   private brassGeo = new THREE.CylinderGeometry(0.0046, 0.0046, 0.019, 8);
@@ -95,6 +99,7 @@ export class WeaponView {
     this.rigs.set('shotgun', this.buildShotgun());
     this.rigs.set('smg', this.buildSmg());
     this.rigs.set('rifle', this.buildRifle());
+    this.attachShotgunGlb();
 
     for (const [id, r] of this.rigs) {
       r.group.visible = id === this.activeId;
@@ -719,6 +724,45 @@ export class WeaponView {
     };
   }
 
+  /** Blender'dan üretilen S7 pompalı + eldivenli eller GLB'sini güvenli biçimde bağlar. */
+  attachShotgunGlb(): boolean {
+    if (this.shotgunGlbActive) return true;
+    const r = this.rigs.get('shotgun');
+    if (!r) return false;
+    const glb = cloneShotgunGlb(this.mats);
+    if (!glb || !glb.pump || !glb.leftHand || !glb.rightHand) return false;
+
+    // Yedek prosedürel çocukları temizle (namlu parlaması/ışığı korunur)
+    for (const ch of [...r.group.children]) {
+      if (ch === this.flashGroup || ch === this.flashLight) continue;
+      r.group.remove(ch);
+    }
+    r.group.add(glb.root);
+    r.pump = glb.pump;
+    r.pumpRestZ = glb.pump.position.z;
+    r.shellMesh = glb.shellMesh ?? undefined;
+    if (r.shellMesh) r.shellMesh.visible = false;
+    r.leftHand = glb.leftHand;
+    r.leftRest = glb.leftHand.position.clone();
+    r.leftRestRot = glb.leftHand.rotation.clone();
+    r.rightHand = glb.rightHand;
+    this.shotgunLeftPos.copy(r.leftRest);
+    this.shotgunLeftInit = true;
+    this.shotgunGlbActive = true;
+    return true;
+  }
+
+  isUsingShotgunGlb(): boolean {
+    return this.shotgunGlbActive;
+  }
+
+  /** Ön shader derlemesi sırasında tüm silahların (özellikle S7 GLB'nin) GPU'da hazır olmasını sağlar. */
+  setAllVisibleForPrecompile(allVisible: boolean): void {
+    for (const [k, r] of this.rigs) {
+      r.group.visible = allVisible ? true : k === this.activeId;
+    }
+  }
+
   setActive(id: WeaponId): void {
     if (id === this.activeId) return;
     this.activeId = id;
@@ -834,15 +878,15 @@ export class WeaponView {
 
     if (r.mag && r.magRest) r.mag.position.copy(r.magRest);
     if (r.shellMesh) r.shellMesh.visible = false;
-    r.leftHand.position.copy(r.leftRest);
-    r.leftHand.rotation.copy(r.leftRestRot);
+    const targetLeftPos = r.leftRest.clone();
+    const targetLeftRot = r.leftRestRot.clone();
 
     if (r.pump && r.pumpRestZ !== undefined) {
       const pull = Math.sin(this.pumpAnim * Math.PI) * 0.095;
       r.pump.position.z = r.pumpRestZ + pull;
-      r.leftHand.position.z = r.leftRest.z + pull;
-      r.leftHand.position.y = r.leftRest.y - pull * 0.04;
-      r.leftHand.rotation.x = r.leftRestRot.x - pull * 1.1;
+      targetLeftPos.z = r.leftRest.z + pull;
+      targetLeftPos.y = r.leftRest.y - pull * 0.03;
+      targetLeftRot.x = r.leftRestRot.x - pull * 0.65;
     }
 
     if (r.slide) {
@@ -860,7 +904,7 @@ export class WeaponView {
         if (t < outT) {
           const p = smooth(t / outT);
           rx += p * -0.18; ry += p * 0.34; rz += p * -0.32; oy += p * 0.02;
-          r.leftHand.position.set(
+          targetLeftPos.set(
             THREE.MathUtils.lerp(r.leftRest.x, r.magRest.x - 0.016, p),
             THREE.MathUtils.lerp(r.leftRest.y, r.magRest.y - 0.045, p),
             THREE.MathUtils.lerp(r.leftRest.z, r.magRest.z + 0.012, p),
@@ -869,19 +913,19 @@ export class WeaponView {
           const p = smooth((t - outT) / Math.max(0.01, (inT - outT) * 0.5));
           rx += -0.18; ry += 0.34; rz += -0.32; oy += 0.02;
           r.mag.position.y = r.magRest.y - p * 0.24;
-          r.leftHand.position.set(r.magRest.x - 0.016, r.magRest.y - 0.045 - p * 0.24, r.magRest.z + 0.02);
+          targetLeftPos.set(r.magRest.x - 0.016, r.magRest.y - 0.045 - p * 0.24, r.magRest.z + 0.02);
         } else if (t < inT) {
           const p = smooth((t - (outT + inT) * 0.5) / Math.max(0.01, (inT - outT) * 0.5));
           rx += -0.18; ry += 0.34; rz += -0.32; oy += 0.02 + (p > 0.88 ? 0.012 : 0);
           r.mag.position.y = r.magRest.y - 0.24 + p * 0.24;
-          r.leftHand.position.set(r.magRest.x - 0.016, r.magRest.y - 0.285 + p * 0.24, r.magRest.z + 0.02);
+          targetLeftPos.set(r.magRest.x - 0.016, r.magRest.y - 0.285 + p * 0.24, r.magRest.z + 0.02);
         } else {
           const p = smooth((t - inT) / Math.max(0.01, dur - inT));
           rx += -0.18 * (1 - p); ry += 0.34 * (1 - p); rz += -0.32 * (1 - p); oy += 0.02 * (1 - p);
           if (r.slide && p < 0.55) {
             r.slide.position.z = -0.042 + Math.sin((p / 0.55) * Math.PI) * 0.046;
           }
-          r.leftHand.position.set(
+          targetLeftPos.set(
             THREE.MathUtils.lerp(r.magRest.x - 0.016, r.leftRest.x, p),
             THREE.MathUtils.lerp(r.magRest.y, r.leftRest.y, p),
             THREE.MathUtils.lerp(r.magRest.z + 0.02, r.leftRest.z, p),
@@ -891,21 +935,48 @@ export class WeaponView {
         const ph = weapon.shellPhase;
         if (ph === 'start') {
           const p = smooth(weapon.shellTimer / weapon.spec.shellStart);
-          rz += p * 0.38; rx += p * 0.14; oy += p * 0.03;
-          r.leftHand.position.lerpVectors(r.leftRest, new THREE.Vector3(-0.02, -0.14, -0.04), p);
+          rz += p * 0.34; rx += p * 0.12; oy += p * 0.025;
+          targetLeftPos.lerpVectors(r.leftRest, new THREE.Vector3(-0.024, -0.125, -0.035), p);
+          targetLeftRot.set(r.leftRestRot.x + p * 0.25, r.leftRestRot.y + p * 0.2, r.leftRestRot.z - p * 0.35);
         } else if (ph === 'insert') {
           const p = smooth(weapon.shellTimer / weapon.spec.shellStep);
-          rz += 0.38; rx += 0.14; oy += 0.03 + (p > 0.85 ? 0.01 : 0);
+          rz += 0.34; rx += 0.12; oy += 0.025 + (p > 0.85 ? 0.01 : 0);
           r.shellMesh.visible = true;
           const up = Math.sin(p * Math.PI);
-          r.shellMesh.position.set(-0.01 * (1 - p), -0.11 + p * 0.105, -0.04);
-          r.leftHand.position.set(-0.02, -0.14 + up * 0.1, -0.04);
+          r.shellMesh.position.set(-0.01 * (1 - p), -0.105 + p * 0.095, -0.035);
+          targetLeftPos.set(-0.024, -0.125 + up * 0.095, -0.035);
+          targetLeftRot.set(r.leftRestRot.x + 0.25, r.leftRestRot.y + 0.2, r.leftRestRot.z - 0.35);
         } else if (ph === 'end') {
           const p = smooth(weapon.shellTimer / weapon.spec.shellEnd);
-          rz += 0.38 * (1 - p); rx += 0.14 * (1 - p); oy += 0.03 * (1 - p);
-          r.leftHand.position.lerpVectors(new THREE.Vector3(-0.02, -0.11, -0.04), r.leftRest, p);
+          rz += 0.34 * (1 - p); rx += 0.12 * (1 - p); oy += 0.025 * (1 - p);
+          targetLeftPos.lerpVectors(new THREE.Vector3(-0.024, -0.105, -0.035), r.leftRest, p);
+          targetLeftRot.set(
+            r.leftRestRot.x + 0.25 * (1 - p),
+            r.leftRestRot.y + 0.2 * (1 - p),
+            r.leftRestRot.z - 0.35 * (1 - p),
+          );
         }
       }
+    }
+
+    // Pompalıda doldurma ateşle kesilirse sol el ışınlanmadan ön kabzaya yumuşak döner
+    if (this.activeId === 'shotgun') {
+      if (!this.shotgunLeftInit) {
+        this.shotgunLeftPos.copy(targetLeftPos);
+        this.shotgunLeftInit = true;
+      }
+      if (this.pumpAnim > 0.001) {
+        // Pompalama sırasında el ön kabzaya birebir kilitli kalır (kayma olmaz!)
+        this.shotgunLeftPos.copy(targetLeftPos);
+      } else {
+        const k = 1 - Math.exp(-22 * dt);
+        this.shotgunLeftPos.lerp(targetLeftPos, k);
+      }
+      r.leftHand.position.copy(this.shotgunLeftPos);
+      r.leftHand.rotation.copy(targetLeftRot);
+    } else {
+      r.leftHand.position.copy(targetLeftPos);
+      r.leftHand.rotation.copy(targetLeftRot);
     }
 
     r.group.position.set(ox, oy, oz);

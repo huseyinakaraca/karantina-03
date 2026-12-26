@@ -1,6 +1,6 @@
 import type { Settings } from '../save/Save';
 
-export type ScreenMode = 'menu' | 'playing' | 'paused' | 'dead' | 'victory';
+export type ScreenMode = 'loading' | 'menu' | 'playing' | 'paused' | 'dead' | 'victory';
 
 export interface HudState {
   hp: number;
@@ -58,6 +58,9 @@ export class HUD {
   private ammoRes!: HTMLElement;
   private ammoStatus!: HTMLElement;
   private perfEl!: HTMLElement;
+  private loadingEl!: HTMLElement;
+  private loadingStageEl!: HTMLElement;
+  private playBtn!: HTMLButtonElement;
   private menuEl!: HTMLElement;
   private pauseEl!: HTMLElement;
   private pauseLockNotice!: HTMLElement;
@@ -130,15 +133,23 @@ export class HUD {
         </div>
       </div>
 
-      <div class="overlay menu-left active" id="scr-menu">
+      <div class="overlay active" id="scr-loading" style="background:#06090b">
+        <div class="panel" style="max-width:440px;text-align:left">
+          <div class="tag">SEKTÖR-7 · BAŞLATILIYOR</div>
+          <h2 style="margin-bottom:8px">KARANTİNA PROTOKOLÜ</h2>
+          <p class="desc" id="loading-stage" style="color:#9ad8c8;margin:0">Dokular hazırlanıyor...</p>
+        </div>
+      </div>
+
+      <div class="overlay menu-left" id="scr-menu">
         <div class="panel transparent">
-          <div class="tag">BİRİM 03 · 3. AŞAMA</div>
+          <div class="tag">BİRİM 03 · 4. AŞAMA</div>
           <div class="title">SEKTÖR-7</div>
           <div class="subtitle">KARANTİNA PROTOKOLÜ</div>
           <div class="btn-col">
-            <button class="btn primary" id="btn-continue" style="display:none">Devam Et (Son Kayıt)</button>
-            <button class="btn primary" id="btn-play">Yeni Oyun</button>
-            ${import.meta.env.DEV ? '<button class="btn" id="btn-arena">Test Alanı (DEV)</button>' : ''}
+            <button class="btn primary" id="btn-continue" style="display:none" disabled>Devam Et (Son Kayıt)</button>
+            <button class="btn primary" id="btn-play" disabled>Yeni Oyun</button>
+            ${import.meta.env.DEV ? '<button class="btn" id="btn-arena" disabled>Test Alanı (DEV)</button>' : ''}
             <button class="btn" id="btn-menu-settings">Ayarlar</button>
             <button class="btn" id="btn-menu-controls">Kontroller</button>
           </div>
@@ -274,6 +285,9 @@ export class HUD {
     this.ammoRes = q('#hud-res');
     this.ammoStatus = q('#hud-ammo-status');
     this.perfEl = q('#hud-perf');
+    this.loadingEl = q('#scr-loading');
+    this.loadingStageEl = q('#loading-stage');
+    this.playBtn = q('#btn-play') as HTMLButtonElement;
     this.menuEl = q('#scr-menu');
     this.pauseEl = q('#scr-pause');
     this.pauseLockNotice = q('#pause-lock-notice');
@@ -340,7 +354,18 @@ export class HUD {
   }
 
   private hideAllOverlays(): void {
-    [this.menuEl, this.pauseEl, this.settingsEl, this.controlsEl, this.deadEl, this.victoryEl].forEach((el) => el.classList.remove('active'));
+    [this.loadingEl, this.menuEl, this.pauseEl, this.settingsEl, this.controlsEl, this.deadEl, this.victoryEl].forEach((el) => el.classList.remove('active'));
+  }
+
+  setLoadingStage(text: string): void {
+    this.loadingStageEl.textContent = text;
+  }
+
+  setReady(ready: boolean): void {
+    this.playBtn.disabled = !ready;
+    (this.menuContinueBtn as HTMLButtonElement).disabled = !ready;
+    const arenaBtn = this.root.querySelector<HTMLButtonElement>('#btn-arena');
+    if (arenaBtn) arenaBtn.disabled = !ready;
   }
 
   private showSub(which: 'settings' | 'controls'): void {
@@ -356,7 +381,8 @@ export class HUD {
   setMode(mode: ScreenMode): void {
     this.hideAllOverlays();
     this.hudEl.classList.toggle('active', mode === 'playing');
-    if (mode === 'menu') this.menuEl.classList.add('active');
+    if (mode === 'loading') this.loadingEl.classList.add('active');
+    else if (mode === 'menu') this.menuEl.classList.add('active');
     else if (mode === 'paused') this.pauseEl.classList.add('active');
     else if (mode === 'dead') this.deadEl.classList.add('active');
     else if (mode === 'victory') this.victoryEl.classList.add('active');

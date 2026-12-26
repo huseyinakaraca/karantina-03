@@ -13,34 +13,61 @@ function std(set: PBRSet, opts: THREE.MeshStandardMaterialParameters = {}, norma
 
 /** Oyun boyunca paylaşılan malzemeler (oturumlar arasında yeniden kullanılır). */
 export class Materials {
-  concrete: THREE.MeshStandardMaterial;
-  concreteBlock: THREE.MeshStandardMaterial;
-  floor: THREE.MeshStandardMaterial;
-  steel: THREE.MeshStandardMaterial;
-  steelDark: THREE.MeshStandardMaterial;
-  steelYellow: THREE.MeshStandardMaterial;
-  hazard: THREE.MeshStandardMaterial;
-  wood: THREE.MeshStandardMaterial;
-  glass: THREE.MeshStandardMaterial;
-  polymer: THREE.MeshStandardMaterial;
-  glove: THREE.MeshStandardMaterial;
-  sleeve: THREE.MeshStandardMaterial;
-  gunSteel: THREE.MeshStandardMaterial;
-  gunAlloy: THREE.MeshStandardMaterial;
-  gunBlack: THREE.MeshStandardMaterial;
-  gunPolymer: THREE.MeshStandardMaterial;
-  gloveSeam: THREE.MeshStandardMaterial;
-  brass: THREE.MeshStandardMaterial;
-  rubber: THREE.MeshStandardMaterial;
-  pipe: THREE.MeshStandardMaterial;
-  trayMetal: THREE.MeshStandardMaterial;
-  lineYellow: THREE.MeshStandardMaterial;
-  lineWhite: THREE.MeshStandardMaterial;
-  paintRed: THREE.MeshStandardMaterial;
-  crateOlive: THREE.MeshStandardMaterial;
-  cable: THREE.MeshStandardMaterial;
+  concrete!: THREE.MeshStandardMaterial;
+  concreteBlock!: THREE.MeshStandardMaterial;
+  floor!: THREE.MeshStandardMaterial;
+  steel!: THREE.MeshStandardMaterial;
+  steelDark!: THREE.MeshStandardMaterial;
+  steelYellow!: THREE.MeshStandardMaterial;
+  hazard!: THREE.MeshStandardMaterial;
+  wood!: THREE.MeshStandardMaterial;
+  glass!: THREE.MeshStandardMaterial;
+  polymer!: THREE.MeshStandardMaterial;
+  glove!: THREE.MeshStandardMaterial;
+  sleeve!: THREE.MeshStandardMaterial;
+  gunSteel!: THREE.MeshStandardMaterial;
+  gunAlloy!: THREE.MeshStandardMaterial;
+  gunBlack!: THREE.MeshStandardMaterial;
+  gunPolymer!: THREE.MeshStandardMaterial;
+  gloveSeam!: THREE.MeshStandardMaterial;
+  brass!: THREE.MeshStandardMaterial;
+  rubber!: THREE.MeshStandardMaterial;
+  pipe!: THREE.MeshStandardMaterial;
+  trayMetal!: THREE.MeshStandardMaterial;
+  lineYellow!: THREE.MeshStandardMaterial;
+  lineWhite!: THREE.MeshStandardMaterial;
+  paintRed!: THREE.MeshStandardMaterial;
+  crateOlive!: THREE.MeshStandardMaterial;
+  cable!: THREE.MeshStandardMaterial;
 
-  constructor(aniso = 8) {
+  constructor(aniso = 8, deferInit = false) {
+    if (!deferInit) this.initSync(aniso);
+  }
+
+  /** Ana iş parçacığını kilitlemeden, her 2 prosedürel doku arasında tarayıcıya çizim fırsatı vererek malzemeleri kurar. */
+  static async createAsync(aniso = 8, yieldFrame: () => Promise<void>): Promise<Materials> {
+    const m = new Materials(aniso, true);
+    const S = 256;
+    const concrete = buildPBR(128, concretePainter(3), 2.8, aniso);
+    const floor = buildPBR(S, floorPainter(7), 2.6, aniso);
+    await yieldFrame();
+    const steel = buildPBR(S, paintedSteelPainter(11), 0.7, aniso);
+    const steelDark = buildPBR(S, paintedSteelPainter(23, [0.075, 0.08, 0.085]), 0.6, aniso);
+    await yieldFrame();
+    const steelYellow = buildPBR(S, paintedSteelPainter(31, [0.62, 0.42, 0.05]), 0.6, aniso);
+    const hazard = buildPBR(256, hazardPainter(), 0.7, aniso);
+    await yieldFrame();
+    const wood = buildPBR(S, woodPainter(), 1.2, aniso);
+    const polymer = buildPBR(256, stipplePainter(), 0.65, aniso);
+    await yieldFrame();
+    const glove = buildPBR(256, glovePainter(), 0.9, aniso);
+    const crate = buildPBR(S, paintedSteelPainter(41, [0.16, 0.19, 0.1]), 0.7, aniso);
+    await yieldFrame();
+    m.assignFromSets(aniso, { concrete, floor, steel, steelDark, steelYellow, hazard, wood, polymer, glove, crate });
+    return m;
+  }
+
+  private initSync(aniso: number): void {
     const S = 256;
     const concrete = buildPBR(128, concretePainter(3), 2.8, aniso);
     const floor = buildPBR(S, floorPainter(7), 2.6, aniso);
@@ -52,6 +79,14 @@ export class Materials {
     const polymer = buildPBR(256, stipplePainter(), 0.65, aniso);
     const glove = buildPBR(256, glovePainter(), 0.9, aniso);
     const crate = buildPBR(S, paintedSteelPainter(41, [0.16, 0.19, 0.1]), 0.7, aniso);
+    this.assignFromSets(aniso, { concrete, floor, steel, steelDark, steelYellow, hazard, wood, polymer, glove, crate });
+  }
+
+  private assignFromSets(
+    aniso: number,
+    sets: Record<'concrete' | 'floor' | 'steel' | 'steelDark' | 'steelYellow' | 'hazard' | 'wood' | 'polymer' | 'glove' | 'crate', PBRSet>,
+  ): void {
+    const { concrete, floor, steel, steelDark, steelYellow, hazard, wood, polymer, glove, crate } = sets;
 
     this.concrete = std(concrete);
     this.concreteBlock = std(concrete, { color: 0xaab3b8 });

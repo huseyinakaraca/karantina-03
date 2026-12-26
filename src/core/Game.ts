@@ -22,13 +22,15 @@ export class Game {
   private renderer: THREE.WebGLRenderer;
   private rendererName = 'unknown';
   private camera: THREE.PerspectiveCamera;
-  private mats: Materials;
+  private mats!: Materials;
   private audio = new AudioEngine();
   private input: Input;
   private settings: Settings;
   private hud: HUD;
   private level!: ActiveWorld;
   private isArena = false;
+  private ready = false;
+  private loadTimings = { texturesMs: 0, sceneMs: 0, glbMs: 0, shaderCompileMs: 0, totalMs: 0 };
   private player!: Player;
   private weapons = new WeaponManager();
   private recoil = new RecoilSystem();
@@ -37,7 +39,7 @@ export class Game {
   private flashlight!: THREE.SpotLight;
   private flashTarget!: THREE.Object3D;
 
-  private mode: ScreenMode = 'menu';
+  private mode: ScreenMode = 'loading';
   private objective = 'Güvenlik terminalini incele';
   private elapsed = 0;
   private kills = 0;
@@ -73,8 +75,6 @@ export class Game {
     );
 
     const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
-    this.mats = new Materials(maxAniso);
-    this.mats.applyWeaponEnvMap(this.renderer);
     this.audio.setVolume(this.settings.volume);
 
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.05, 80);
@@ -120,29 +120,68 @@ export class Game {
     const startArena = import.meta.env.DEV && (arenaParam === '1' || arenaParam === 'doctor');
     const doctor4x = import.meta.env.DEV && arenaParam === 'doctor';
     if (import.meta.env.DEV && qs.get('legacy') === '1') setLegacyDoctorMode(true);
-    this.buildWorld(startArena, doctor4x);
 
-    // GLB enfekte modelini yükle, sahnedeki tüm enfektelere bağla ve gölgelendiricileri önceden derle
-    void preloadInfectedModel('./models/infected.glb').then((ok) => {
-      if (ok && this.level) {
-        this.level.attachGlbToAll();
-        this.precompileShaders();
-      }
-    });
+    this.hud.setMode('loading');
+    this.hud.setReady(false);
+    window.addEventListener('resize', () => this.onResize());
+    this.exposeDebug();
+    this.lastTs = performance.now();
+    this.raf = requestAnimationFrame((ts) => this.loop(ts));
+
+    void this.bootAsync(maxAniso, startArena, doctor4x);
+  }
+
+  /** Ağır başlangıç işlerini (dokular, tesis, GLB, paralel shader derleme) kareler arasına bölerek yürütür. */
+  private async bootAsync(maxAniso: number, startArena: boolean, doctor4x: boolean): Promise<void> {
+    const tBoot = performance.now();
+    const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+    // İlk yükleme ekranının hemen çizilmesi için bir kare bekle
+    this.hud.setLoadingStage('Dokular hazırlanıyor...');
+    await yieldFrame();
+
+    const tTex = performance.now();
+    this.mats = await Materials.createAsync(maxAniso, yieldFrame);
+    this.mats.applyWeaponEnvMap(this.renderer);
+    this.loadTimings.texturesMs = Math.round(performance.now() - tTex);
+
+    this.hud.setLoadingStage('Tesis hazırlanıyor...');
+    await yieldFrame();
+
+    const tScene = performance.now();
+    this.buildWorld(startArena, doctor4x, false);
+    this.loadTimings.sceneMs = Math.round(performance.now() - tScene);
+
+    this.hud.setLoadingStage('Karakterler yükleniyor...');
+    await yieldFrame();
+
+    const tGlb = performance.now();
+    const glbOk = await preloadInfectedModel('./models/infected.glb');
+    if (glbOk && this.level) this.level.attachGlbToAll();
+    this.loadTimings.glbMs = Math.round(performance.now() - tGlb);
+
+    this.hud.setLoadingStage('Işıklar hazırlanıyor...');
+    await yieldFrame();
+
+    const tSh = performance.now();
+    await this.precompileShadersAsync();
+    this.loadTimings.shaderCompileMs = Math.round(performance.now() - tSh);
+
+    this.loadTimings.totalMs = Math.round(performance.now() - tBoot);
+    this.ready = true;
+    this.hud.setReady(true);
 
     if (startArena) {
       this.mode = 'playing';
       this.lockWanted = false;
       this.hud.setMode('playing');
+    } else {
+      this.mode = 'menu';
+      this.hud.setMode('menu');
     }
-
-    window.addEventListener('resize', () => this.onResize());
-    this.exposeDebug();
-    this.lastTs = performance.now();
-    this.raf = requestAnimationFrame((ts) => this.loop(ts));
   }
 
-  private buildWorld(arenaMode: boolean, doctor4x = false): void {
+  private buildWorld(arenaMode: boolean, doctor4x = false, compileSync = true): void {
     this.isArena = Boolean(import.meta.env.DEV && arenaMode);
     if (this.level) {
       this.weaponView?.clearCasings();
@@ -282,7 +321,7 @@ export class Game {
     this.camera.add(this.weaponView.root, this.flashlight, this.flashTarget);
     this.level.scene.add(this.camera);
     this.applyGraphicsProfile(this.settings.graphics);
-    this.precompileShaders();
+    if (compileSync) void this.precompileShadersAsync();
 
     this.elapsed = 0;
     this.kills = 0;
@@ -448,13 +487,20 @@ export class Game {
     return true;
   }
 
-  /** Oyun sırasında ani WebGL shader derleme takılmalarını (onFirstUse) önlemek için sahneyi önceden derler. */
-  private precompileShaders(): void {
+  /** Three.js compileAsync() (KHR_parallel_shader_compile) ile ana iş parçacığını kilitlemeden gölgelendiricileri derler. */
+  private async precompileShadersAsync(): Promise<void> {
     if (!this.level || !this.flashlight) return;
     const prevInt = this.flashlight.intensity;
     this.flashlight.intensity = this.isArena ? 6.2 : 11.2;
-    this.renderer.compile(this.level.scene, this.camera);
-    this.flashlight.intensity = prevInt;
+    try {
+      if (typeof this.renderer.compileAsync === 'function') {
+        await this.renderer.compileAsync(this.level.scene, this.camera);
+      } else {
+        this.renderer.compile(this.level.scene, this.camera);
+      }
+    } finally {
+      this.flashlight.intensity = prevInt;
+    }
   }
 
   startGame(arena = false): void {
@@ -793,6 +839,11 @@ export class Game {
       else if (this.mode === 'paused') this.resumeGame();
     }
 
+    if (this.mode === 'loading' || !this.level) {
+      this.input.endFrame();
+      return;
+    }
+
     if (this.mode === 'menu') {
       this.weaponView.root.visible = false;
       this.flashlight.intensity = 10;
@@ -874,9 +925,20 @@ export class Game {
   private exposeDebug(): void {
     (window as unknown as Record<string, unknown>).__SEKTOR7__ = {
       getState: () => {
+        if (!this.level || !this.player) {
+          return {
+            mode: this.mode,
+            ready: this.ready,
+            glbLoaded: isInfectedGlbLoaded(),
+            loadTimings: { ...this.loadTimings },
+            rendererName: this.rendererName,
+          };
+        }
         const w = this.weapons.active;
         return {
           mode: this.mode,
+          ready: this.ready,
+          loadTimings: { ...this.loadTimings },
           arena: this.isArena,
           fps: Number(this.fps.toFixed(1)),
           frameMs: Number(this.frameMs.toFixed(2)),

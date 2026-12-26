@@ -13,7 +13,7 @@ Terk edilmiş bir araştırma tesisinde geçen, TypeScript, Three.js (WebGL 2), 
 - [ ] Tam tesis haritası, hikâye ve iki tahliye rotası *(iki rota doğrulandı; 15–25 dk ilk oynayış süresi gerçek oyuncuyla ölçülmedi)*
 - [x] Kaynak dengesi, kontrol noktaları ve Devam Et
 - [ ] Çevre, ses, HUD ve grafik ayarları *(üç grafik profili eklendi; çevre detayları, ses dengesi ve HUD cilası bekleniyor)*
-- [x] Performans ve indirme boyutu optimizasyonu
+- [x] Performans ve indirme boyutu optimizasyonu *(soğuk açılış yükleme ekranı ve `compileAsync` eklendi; 60 sn oynanış `143,3 FPS`, `>100 ms` donma `0`)*
 - [ ] Bağımsız oyuncu testi ve hata düzeltmeleri
 - [ ] GitHub Pages’te oynanabilir ön sürüm *(kullanıcı onayı bekleniyor)*
 - [ ] Yayındaki sürümün masaüstü tarayıcı testi

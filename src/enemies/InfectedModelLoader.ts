@@ -111,40 +111,49 @@ export function preloadInfectedModel(_unusedUrl?: string): Promise<boolean> {
 
   const loader = new GLTFLoader();
   const types: InfectedType[] = ['slow', 'fast', 'heavy', 'screamer'];
+  const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
-  loadPromise = Promise.all(
-    types.map(
-      (type) =>
-        new Promise<boolean>((resolve) => {
-          loader.load(
-            ARCHETYPE_VISUALS[type].url,
-            (gltf) => {
-              gltf.scene.updateMatrixWorld(true);
-              const box = new THREE.Box3().setFromObject(gltf.scene);
-              const size = box.getSize(new THREE.Vector3());
-              const h = size.y > 0.01 ? size.y : 1;
-              const normScale = 1.76 / h;
-              const normOffsetY = -box.min.y * normScale;
-              // Prototipi YALNIZCA BİR KEZ yükselt (10 düşman için tekrar computeCreasedSmoothNormals çalışmaz!)
-              let upgraded = false;
-              let materials: THREE.MeshStandardMaterial[] = [];
-              if (!(type === 'slow' && legacyDoctorMode)) {
-                const up = upgradeInfectedModel(gltf.scene, type);
-                upgraded = true;
-                materials = up.materials;
-              }
-              cache.set(type, { gltf, normScale, normOffsetY, upgraded, materials });
-              resolve(true);
-            },
-            undefined,
-            (err) => {
-              console.warn(`GLB enfekte (${type}) yüklenemedi:`, err);
-              resolve(false);
-            },
-          );
-        }),
-    ),
-  ).then((res) => res.every(Boolean));
+  loadPromise = (async () => {
+    // 1) 4 GLB dosyasını ağdan paralel indir (henüz ağır normal/PBR işlemi yapma)
+    const loaded = await Promise.all(
+      types.map(
+        (type) =>
+          new Promise<{ type: InfectedType; gltf: GLTF | null }>((resolve) => {
+            loader.load(
+              ARCHETYPE_VISUALS[type].url,
+              (gltf) => resolve({ type, gltf }),
+              undefined,
+              (err) => {
+                console.warn(`GLB enfekte (${type}) yüklenemedi:`, err);
+                resolve({ type, gltf: null });
+              },
+            );
+          }),
+      ),
+    );
+
+    // 2) Her arketipi ayrı animasyon karesinde yükselterek ana iş parçacığını kilitleme
+    let allOk = true;
+    for (const { type, gltf } of loaded) {
+      if (!gltf) { allOk = false; continue; }
+      await yieldFrame();
+      gltf.scene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(gltf.scene);
+      const size = box.getSize(new THREE.Vector3());
+      const h = size.y > 0.01 ? size.y : 1;
+      const normScale = 1.76 / h;
+      const normOffsetY = -box.min.y * normScale;
+      let upgraded = false;
+      let materials: THREE.MeshStandardMaterial[] = [];
+      if (!(type === 'slow' && legacyDoctorMode)) {
+        const up = upgradeInfectedModel(gltf.scene, type);
+        upgraded = true;
+        materials = up.materials;
+      }
+      cache.set(type, { gltf, normScale, normOffsetY, upgraded, materials });
+    }
+    return allOk;
+  })();
 
   return loadPromise;
 }

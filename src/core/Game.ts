@@ -81,6 +81,12 @@ export class Game {
     this.input = new Input(canvas);
     this.input.onLockChange = (locked) => {
       if (locked) {
+        // Zafer, ölüm veya menü ekranındayken geç gelen kilit hemen bırakılır
+        if (this.mode !== 'playing') {
+          this.input.clearAll();
+          this.input.unlock();
+          return;
+        }
         this.hud.setLockRetryPrompt(false);
         this.input.clearAll();
       } else if (this.mode === 'playing' && this.lockWanted) {
@@ -602,6 +608,7 @@ export class Game {
         if (!this.player.alive) {
           this.mode = 'dead';
           this.lockWanted = false;
+          this.input.clearAll();
           this.input.unlock();
           this.hud.showStats('dead', this.elapsed, this.kills, this.level.infected.length, this.settings.bestTime);
           this.hud.setMode('dead');
@@ -730,6 +737,7 @@ export class Game {
     if (this.player.alive && this.level.inExitZone(this.player.x, this.player.z)) {
       this.mode = 'victory';
       this.lockWanted = false;
+      this.input.clearAll();
       this.input.unlock();
       if (this.level instanceof Level) this.hud.setVictoryRoute(this.level.evacRoute);
       if (this.settings.bestTime === null || this.elapsed < this.settings.bestTime) {
@@ -803,9 +811,15 @@ export class Game {
       this.recoil.onPlayerLook(lookDelta.dYaw, lookDelta.dPitch);
 
       this.acc = Math.min(0.1, this.acc + dt);
-      while (this.acc >= FIXED_DT) {
+      while (this.acc >= FIXED_DT && this.mode === 'playing') {
         this.stepFixed(FIXED_DT);
         this.acc -= FIXED_DT;
+      }
+      if (this.mode !== 'playing') {
+        this.acc = 0;
+        this.renderer.render(this.level.scene, this.camera);
+        this.input.endFrame();
+        return;
       }
 
       this.recoil.update(dt);

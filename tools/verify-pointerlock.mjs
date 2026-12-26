@@ -91,12 +91,87 @@ try {
     return res;
   });
 
+  // 6) Zafer Rota A (Gürültülü Yükleme Kapısı): Esc'ye basmadan kilit bırakma + Tekrar Oyna (yeniden kilit, ateş yok)
+  await page.click('#btn-resume');
+  await sleep(350);
+  await page.evaluate(() => {
+    window.__SEKTOR7__.teleport(13.0, -12.6, 0);
+    window.__SEKTOR7__.interact(); // generator
+    window.__SEKTOR7__.teleport(2.2, -47.2, 0);
+    window.__SEKTOR7__.interact(); // open_loading_door
+  });
+  await sleep(250);
+  await page.keyboard.down('KeyW');
+  await page.evaluate(() => { window.__SEKTOR7__.teleport(0, -53.2, 0); });
+  await sleep(450);
+  await page.keyboard.up('KeyW');
+  const loudVictory = await page.evaluate(() => ({
+    mode: window.__SEKTOR7__.getState().mode,
+    evacRoute: window.__SEKTOR7__.getState().evacRoute,
+    pointerLocked: Boolean(document.pointerLockElement),
+    pauseActive: document.querySelector('#scr-pause').classList.contains('active'),
+  }));
+
+  // Esc'ye basmadan Tekrar Oyna'ya tıkla -> yeniden kilit + ilk tıklama ateş etmesin
+  await page.click('#btn-vic-restart');
+  await sleep(450);
+  const afterVicRestart = await page.evaluate(() => {
+    const c = document.querySelector('canvas');
+    const st = window.__SEKTOR7__.getState();
+    return {
+      mode: st.mode,
+      pointerLocked: document.pointerLockElement === c,
+      mag: st.ammo.mag,
+    };
+  });
+
+  // 7) Zafer Rota B (Sessiz Bakım Yolu): Esc'ye basmadan kilit bırakma + Ana Menü
+  await page.evaluate(() => {
+    window.__SEKTOR7__.teleport(13.0, -12.6, 0);
+    window.__SEKTOR7__.interact(); // generator
+    window.__SEKTOR7__.teleport(-11.4, -47.2, 0);
+    window.__SEKTOR7__.interact(); // open_quiet_door
+    window.__SEKTOR7__.teleport(-13.0, -53.2, 0);
+  });
+  await sleep(450);
+  const quietVictory = await page.evaluate(() => ({
+    mode: window.__SEKTOR7__.getState().mode,
+    evacRoute: window.__SEKTOR7__.getState().evacRoute,
+    pointerLocked: Boolean(document.pointerLockElement),
+    pauseActive: document.querySelector('#scr-pause').classList.contains('active'),
+  }));
+
+  await page.click('#btn-vic-menu');
+  await sleep(350);
+  const afterVicMenu = await page.evaluate(() => ({
+    mode: window.__SEKTOR7__.getState().mode,
+    pointerLocked: Boolean(document.pointerLockElement),
+  }));
+
+  // 8) Ölüm ekranı: Esc'ye basmadan kilit bırakma ve duraklatma ekranının üstüne gelmemesi
+  await page.click('#btn-play');
+  await sleep(400);
+  await page.keyboard.down('KeyW');
+  await page.evaluate(() => { window.__SEKTOR7__.damagePlayer(250); });
+  await sleep(400);
+  await page.keyboard.up('KeyW');
+  const afterDeath = await page.evaluate(() => ({
+    mode: window.__SEKTOR7__.getState().mode,
+    pointerLocked: Boolean(document.pointerLockElement),
+    pauseActive: document.querySelector('#scr-pause').classList.contains('active'),
+  }));
+
   const report = {
     afterPlay,
     fullTurns: Number(fullTurns.toFixed(2)),
     afterEsc,
     afterResume,
     retryFallback,
+    loudVictory,
+    afterVicRestart,
+    quietVictory,
+    afterVicMenu,
+    afterDeath,
     errors,
   };
   console.log('=== POINTER LOCK VERIFICATION ===');
@@ -115,7 +190,23 @@ try {
     afterResume.mode === 'playing' &&
     retryFallback.mode === 'paused' &&
     retryFallback.resumeBtnText === 'Oyuna dönmek için tıkla' &&
-    retryFallback.noticeVisible;
+    retryFallback.noticeVisible &&
+    loudVictory.mode === 'victory' &&
+    loudVictory.evacRoute === 'loud' &&
+    !loudVictory.pointerLocked &&
+    !loudVictory.pauseActive &&
+    afterVicRestart.mode === 'playing' &&
+    afterVicRestart.pointerLocked &&
+    afterVicRestart.mag === 12 &&
+    quietVictory.mode === 'victory' &&
+    quietVictory.evacRoute === 'quiet' &&
+    !quietVictory.pointerLocked &&
+    !quietVictory.pauseActive &&
+    afterVicMenu.mode === 'menu' &&
+    !afterVicMenu.pointerLocked &&
+    afterDeath.mode === 'dead' &&
+    !afterDeath.pointerLocked &&
+    !afterDeath.pauseActive;
 
   if (!ok) process.exitCode = 1;
 } finally {

@@ -1,0 +1,29 @@
+# Varlık ve Lisans Kaydı (`ASSETS.md`)
+
+Bu dosyada **SEKTÖR-7** projesinde kullanılan tüm harici ve prosedürel varlıklar, kaynak bağlantıları, üreticiler, lisans koşulları, yapılan değişiklikler ve dağıtım hakları belgelenmiştir. Özgün kaynak kodu [MIT Lisansı](LICENSE) altındadır; harici varlıklar aşağıdaki kendi lisanslarını korur.
+
+## Harici Dokular (Poly Haven — CC0 1.0 Universal)
+
+| Varlık | Kaynak Bağlantısı | Üretici(ler) | Lisans | Kullanılan Dosyalar | Değişiklikler | Ticari Kullanım & GitHub Yeniden Dağıtım İzni |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Concrete Slab Wall** (`concrete_slab_wall`) | https://polyhaven.com/a/concrete_slab_wall | Dimitrios Savva | [CC0 1.0 Universal (Public Domain)](https://creativecommons.org/publicdomain/zero/1.0/) | `public/textures/concrete_slab_wall/diff.jpg`, `nor_gl.jpg`, `arm.jpg` (1K JPG) | 1K JPG çözünürlük seçildi; oyun içinde `MeshStandardMaterial` ile soğuk gri ton (`0xb8c2c8`) uygulandı. | **Evet.** CC0 kapsamında atıf zorunluluğu olmaksızın ticari/kişisel kullanım, değiştirme ve açık GitHub depolarında yeniden dağıtım serbesttir. (Orijinal üreticinin hak sahipliği iddia edilmez.) |
+| **Concrete Wall 003** (`concrete_wall_003`) | https://polyhaven.com/a/concrete_wall_003 | Dimitrios Savva (Fotoğraf), Rico Cilliers (İşleme) | [CC0 1.0 Universal (Public Domain)](https://creativecommons.org/publicdomain/zero/1.0/) | `public/textures/concrete_wall_003/diff.jpg`, `nor_gl.jpg`, `arm.jpg` (1K JPG) | 1K JPG çözünürlük seçildi; bakım geçidi ve depo duvarları için serin beton ton (`0xaab3b8`) uygulandı. | **Evet.** CC0 kapsamında atıf zorunluluğu olmaksızın ticari/kişisel kullanım, değiştirme ve açık GitHub depolarında yeniden dağıtım serbesttir. (Orijinal üreticinin hak sahipliği iddia edilmez.) |
+
+> **Not (`concrete_wall_002` hakkında):** Poly Haven API (`https://api.polyhaven.com/info/concrete_wall_002`) sorgulandığında `404 Not Found` yanıtı alındı ve güncel `concrete` doku kataloğunda bu kimlik yer almamaktadır (`concrete_wall_001`'den `concrete_wall_003`'e geçmektedir). Bu nedenle aynı seriden doğrudan CC0 karşılık olarak **Concrete Wall 003** (`concrete_wall_003`) seçilmiştir.
+
+## Harici 3B Karakter Modeli (Polyfork — CC BY 4.0)
+
+| Varlık | Kaynak Bağlantısı | Üretici | Lisans | Kullanılan Dosya | Değişiklikler | Ticari Kullanım & GitHub Yeniden Dağıtım İzni |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Bloated Drowned Seaman** (`undead-seaman-base.glb`) | https://polyfork.dev/asset/undead-seaman-base | Polyfork | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([Lisans sayfası](https://polyfork.dev/licensing)) | `public/models/infected.glb` (~1.45 MB; yalnızca ücretsiz `.glb` mesh dosyası, `.mjs` ve HD sürümleri dahil değil) | Ayak hizası `Y = 0`, boy `~1.76m` olacak şekilde normalize edildi. Çalışma zamanında 4 enfekte türü (`slow`, `fast`, `heavy`, `screamer`) için renk/pürüzlülük tonlaması, ölçek farkı, göz/çığlık ışığı ve saldırı/çığlık/sendeleme/ölüm için kemik katmanlı dönüşler eklendi. | **Evet (atıfla).** CC BY 4.0 kapsamında ticari kullanım, değişiklik ve açık GitHub depolarında yeniden dağıtım izinli; kaynak atfı: *"Bloated Drowned Seaman by Polyfork (https://polyfork.dev/asset/undead-seaman-base), CC BY 4.0"*. |
+
+## Özgün Prosedürel Varlıklar (Proje İçi)
+
+- **Dokular (`src/assets/ProceduralTextures.ts`):** Zemin betonu, petrol yeşili boyalı çelik paneller, koyu çelik, sarı çelik, tehlike şeridi, ahşap, eldiven dokusu, tabanca kabzası pütürü, çatlak cam, sektör tabelaları, terminal ekranları, ağız parlaması ve partikül dokuları tamamen TypeScript/Canvas ile çalışma zamanında üretilmiştir.
+- **3B Modeller (`src/weapons/WeaponView.ts`, `src/weapons/PistolView.ts`, `src/enemies/InfectedRig.ts`, `src/world/Level.ts`, `src/world/TestArena.ts`, `src/world/Door.ts`):** 4 özgün silah (tabanca, pompalı tüfek, hafif makineli, taktik tüfek) ve eldivenli eller, güvenlik terminali, jeneratör, kapılar, tesis mimarisi ve test alanı tamamen özgün Three.js geometrileriyle oluşturulmuştur. (`InfectedRig.ts` yalnızca GLB yüklenene kadar anlık yedek olarak tutulur.)
+- **Sesler (`src/audio/Audio.ts`):** 4 silahın atış sesleri, pompalı kurma/fişek yükleme, silah değişimi, boş tetik, şarjör/sürgü, kovan düşüşü, ayak sesleri, kapı, terminal bip/red, jeneratör uğultusu, lamba açılışı, enfekte hırıltısı/saldırısı/çığlık hazırlığı/çığlığı/kesilmesi/darbe/ölüm, mermi çarpma ve ortam sesleri Web Audio API ile tamamen gerçek zamanlı olarak sentezlenmiştir. Harici ses dosyası kullanılmamıştır.
+
+## Ücretli Hizmet / Yapay Zekâ Üretimi
+
+- Projede **hiçbir ücretli işlem yapılmamıştır**.
+- **Higgsfield** veya başka bir ücretli üretken medya platformu kullanılmamıştır.

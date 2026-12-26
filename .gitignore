@@ -1,0 +1,17 @@
+# Bağımlılıklar ve derleme çıktıları
+node_modules
+dist
+
+# Ortam ve gizli anahtar dosyaları
+.env
+.env.*
+!.env.example
+
+# Kayıtlar, geçici dosyalar ve test çıktıları
+*.log
+*.tmp
+*.temp
+coverage/
+.vitest/
+test-results/
+docs/screens/_tmp*

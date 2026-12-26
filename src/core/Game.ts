@@ -5,6 +5,7 @@ import { Input } from './Input';
 import { Player } from '../player/Player';
 import { WeaponManager } from '../weapons/WeaponManager';
 import { WeaponView } from '../weapons/WeaponView';
+import { RecoilSystem } from '../weapons/Recoil';
 import { Level, LevelEvents } from '../world/Level';
 import { TestArena } from '../world/TestArena';
 import { HUD, ScreenMode } from '../ui/HUD';
@@ -28,7 +29,9 @@ export class Game {
   private isArena = false;
   private player!: Player;
   private weapons = new WeaponManager();
+  private recoil = new RecoilSystem();
   private weaponView!: WeaponView;
+  private forceAds = false;
   private flashlight!: THREE.SpotLight;
   private flashTarget!: THREE.Object3D;
 
@@ -176,11 +179,14 @@ export class Game {
 
     this.level.attachGlbToAll();
     this.weapons.reset();
+    this.recoil.reset();
+    this.forceAds = false;
     this.weaponView = new WeaponView(this.mats, this.level.scene);
     this.weaponView.setActive(this.weapons.active.spec.id);
 
+    // El feneri silahın önüne konumlandırıldı: açıkken silah ve eldiven yüzeylerini yakmaz
     this.flashlight = new THREE.SpotLight(0xfff0d4, this.isArena ? 8.0 : 15.0, 24, Math.PI * 0.22, 0.5, 1.35);
-    this.flashlight.position.set(0.14, -0.06, -0.1);
+    this.flashlight.position.set(0.12, -0.04, -0.58);
     this.flashlight.castShadow = this.settings.shadows;
     this.flashlight.shadow.mapSize.set(1024, 1024);
     this.flashlight.shadow.bias = -0.0012;
@@ -271,10 +277,11 @@ export class Game {
   private fireShot(): void {
     const weapon = this.weapons.active;
     const spec = weapon.spec;
-    const baseFwd = this.player.getForward();
+    // İsabet yönü kamera geri tepmesiyle birebir eşleşir
+    const baseFwd = this.player.getForward(new THREE.Vector3(), this.recoil.camPitch, this.recoil.camYaw);
     const ox = this.player.x, oy = this.player.eyeY, oz = this.player.z;
     const maxDist = 50;
-    const spread = this.player.ads ? spec.adsSpread : spec.spread;
+    const spread = (this.player.ads || this.forceAds) ? spec.adsSpread : spec.spread;
     const ctx = this.makeWorldCtx();
 
     // Silahın dikey/yatay eksenleri (saçma dağılımı için)
@@ -446,10 +453,10 @@ export class Game {
     const events = this.weapons.update(dt);
     for (const { id, event } of events) {
       if (event === 'shot') {
-        const sp = this.weapons.active.spec;
         this.audio.shotWeapon(id);
-        this.weaponView.onShot(id, this.camera, sp.recoilKick, sp.recoilPitch);
+        this.weaponView.onShot(id, this.camera);
         this.fireShot();
+        this.recoil.kick(id, this.player.ads || this.forceAds);
       } else if (event === 'dry') this.audio.dry();
       else if (event === 'magOut') this.audio.magOut();
       else if (event === 'magIn') this.audio.magIn();
@@ -524,7 +531,8 @@ export class Game {
     } else if (this.mode === 'playing') {
       this.weaponView.root.visible = true;
       this.flashlight.intensity = this.player.flashlightOn ? (this.isArena ? 8.0 : 15.0) : 0;
-      this.player.applyLook(this.input.dx, this.input.dy, this.settings.sensitivity);
+      const lookDelta = this.player.applyLook(this.input.dx, this.input.dy, this.settings.sensitivity);
+      this.recoil.onPlayerLook(lookDelta.dYaw, lookDelta.dPitch);
 
       this.acc = Math.min(0.1, this.acc + dt);
       while (this.acc >= FIXED_DT) {
@@ -532,14 +540,19 @@ export class Game {
         this.acc -= FIXED_DT;
       }
 
-      this.player.applyCamera(this.camera, this.time);
+      this.recoil.update(dt);
+      const isAds = this.player.ads || this.forceAds;
+      this.player.applyCamera(this.camera, this.time, this.recoil.camPitch, this.recoil.camYaw);
       this.weaponView.update(dt, this.weapons.active, {
-        ads: this.player.ads,
-        sprinting: this.player.sprinting,
+        ads: isAds,
+        sprinting: this.player.sprinting && !isAds,
         speedNorm: this.player.speedNorm,
         bobPhase: this.player.bobPhase,
         lookLag: this.player.lookLag,
         switchOffset: this.weapons.switchOffset,
+        recoilKick: this.recoil.weaponKick,
+        recoilPitch: this.recoil.weaponPitch,
+        recoilRoll: this.recoil.weaponRoll,
         time: this.time,
         onCasingBounce: (p) => this.audio.casing(p),
       });
@@ -559,7 +572,7 @@ export class Game {
         mag: active.mag,
         reserve: active.reserve,
         reloading: active.reloading,
-        ads: this.player.ads,
+        ads: isAds,
         flashlight: this.player.flashlightOn,
         objective: this.objective,
         interact: near ? near.label : lockedPrompt,
@@ -651,16 +664,24 @@ export class Game {
         this.weapons.switchPhase = 'idle';
         this.weaponView.setActive(this.weapons.active.spec.id);
       },
+      setAds: (on: boolean) => { this.forceAds = on; },
+      getRecoil: () => ({
+        weaponKick: Number(this.recoil.weaponKick.toFixed(4)),
+        weaponPitch: Number(this.recoil.weaponPitch.toFixed(4)),
+        camPitch: Number(this.recoil.camPitch.toFixed(4)),
+        camYaw: Number(this.recoil.camYaw.toFixed(4)),
+        heat: Number(this.recoil.heat.toFixed(3)),
+      }),
       reloadWeapon: () => this.weapons.tryReload(),
       fire: () => {
         const ok = this.weapons.tryFire();
         if (ok) {
           for (const { id, event } of this.weapons.update(0.001)) {
             if (event === 'shot') {
-              const sp = this.weapons.active.spec;
               this.audio.shotWeapon(id);
-              this.weaponView.onShot(id, this.camera, sp.recoilKick, sp.recoilPitch);
+              this.weaponView.onShot(id, this.camera);
               this.fireShot();
+              this.recoil.kick(id, this.player.ads || this.forceAds);
             }
           }
         }

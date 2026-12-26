@@ -80,14 +80,18 @@ export class Player {
     return true;
   }
 
-  applyLook(dx: number, dy: number, sensitivity: number): void {
-    if (!this.alive) return;
+  applyLook(dx: number, dy: number, sensitivity: number): { dYaw: number; dPitch: number } {
+    if (!this.alive) return { dYaw: 0, dPitch: 0 };
     const mult = this.ads ? 0.55 : 1;
     const scale = 0.0021 * sensitivity * mult;
-    this.yaw -= dx * scale;
+    const dYaw = -dx * scale;
+    const prevPitch = this.pitch;
+    this.yaw += dYaw;
     this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch - dy * scale));
-    this.swayYaw = THREE.MathUtils.clamp(this.swayYaw - dx * 0.00045, -0.04, 0.04);
-    this.swayPitch = THREE.MathUtils.clamp(this.swayPitch - dy * 0.00045, -0.035, 0.035);
+    const dPitch = this.pitch - prevPitch;
+    this.swayYaw = THREE.MathUtils.clamp(this.swayYaw - dx * 0.00042, -0.036, 0.036);
+    this.swayPitch = THREE.MathUtils.clamp(this.swayPitch - dy * 0.00042, -0.03, 0.03);
+    return { dYaw, dPitch };
   }
 
   update(
@@ -206,27 +210,30 @@ export class Player {
     this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-10 * dt));
   }
 
-  applyCamera(cam: THREE.PerspectiveCamera, time: number): void {
+  applyCamera(cam: THREE.PerspectiveCamera, time: number, recoilPitch = 0, recoilYaw = 0): void {
     const bobAmp = this.body.grounded ? Math.min(1, this.speedNorm * 1.4) * (this.crouching ? 0.018 : this.sprinting ? 0.055 : 0.032) : 0;
-    const bobY = Math.sin(this.bobPhase * 2) * bobAmp * 0.5;
-    const bobX = Math.cos(this.bobPhase) * bobAmp * 0.35;
-    const idleY = Math.sin(time * 1.5) * 0.004;
-    const sh = this.shake * this.shake * 0.06;
+    const bobScale = this.ads ? 0.25 : 1;
+    const bobY = Math.sin(this.bobPhase * 2) * bobAmp * 0.5 * bobScale;
+    const bobX = Math.cos(this.bobPhase) * bobAmp * 0.35 * bobScale;
+    const idleY = Math.sin(time * 1.5) * 0.003 * bobScale;
+    const sh = this.shake * this.shake * 0.04;
     const sx = (Math.random() - 0.5) * sh;
     const sy = (Math.random() - 0.5) * sh;
     cam.position.set(this.body.x + bobX, this.eyeY + bobY + idleY, this.body.z);
     cam.rotation.order = 'YXZ';
-    cam.rotation.y = this.yaw + sx;
-    cam.rotation.x = this.pitch + sy + (this.alive ? 0 : 0.18);
-    cam.rotation.z = this.alive ? -bobX * 0.25 : 0.55;
+    cam.rotation.y = this.yaw + recoilYaw + sx;
+    cam.rotation.x = Math.max(-1.5, Math.min(1.5, this.pitch + recoilPitch + sy + (this.alive ? 0 : 0.18)));
+    cam.rotation.z = this.alive ? -bobX * 0.22 : 0.55;
     if (Math.abs(cam.fov - this.currentFov) > 0.02) {
       cam.fov = this.currentFov;
       cam.updateProjectionMatrix();
     }
   }
 
-  getForward(out = new THREE.Vector3()): THREE.Vector3 {
-    const cp = Math.cos(this.pitch);
-    return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp).normalize();
+  getForward(out = new THREE.Vector3(), recoilPitch = 0, recoilYaw = 0): THREE.Vector3 {
+    const p = Math.max(-1.5, Math.min(1.5, this.pitch + recoilPitch));
+    const y = this.yaw + recoilYaw;
+    const cp = Math.cos(p);
+    return out.set(-Math.sin(y) * cp, Math.sin(p), -Math.cos(y) * cp).normalize();
   }
 }

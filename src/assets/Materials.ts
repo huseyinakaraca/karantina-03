@@ -26,7 +26,10 @@ export class Materials {
   glove: THREE.MeshStandardMaterial;
   sleeve: THREE.MeshStandardMaterial;
   gunSteel: THREE.MeshStandardMaterial;
+  gunAlloy: THREE.MeshStandardMaterial;
   gunBlack: THREE.MeshStandardMaterial;
+  gunPolymer: THREE.MeshStandardMaterial;
+  gloveSeam: THREE.MeshStandardMaterial;
   brass: THREE.MeshStandardMaterial;
   rubber: THREE.MeshStandardMaterial;
   pipe: THREE.MeshStandardMaterial;
@@ -63,15 +66,19 @@ export class Materials {
     this.polymer = std(polymer, { color: 0xffffff }, 0.35);
     for (const t of [polymer.map, polymer.normalMap, polymer.orm, glove.map, glove.normalMap, glove.orm]) t.repeat.set(1, 1);
     this.glove = std(glove);
-    this.sleeve = new THREE.MeshStandardMaterial({ color: 0x1d3b38, roughness: 0.9, metalness: 0 });
+    this.sleeve = new THREE.MeshStandardMaterial({ color: 0x1a3330, roughness: 0.92, metalness: 0 });
     this.glass = new THREE.MeshPhysicalMaterial({
       color: 0xb8d4d8, map: crackedGlassTexture(), transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0,
       side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 0.4,
     });
-    this.gunSteel = new THREE.MeshStandardMaterial({ color: 0x3a3e42, roughness: 0.32, metalness: 0.92 });
-    this.gunBlack = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.55, metalness: 0.7 });
-    this.brass = new THREE.MeshStandardMaterial({ color: 0xc79a3a, roughness: 0.28, metalness: 1 });
-    this.rubber = new THREE.MeshStandardMaterial({ color: 0x0c0c0d, roughness: 0.95, metalness: 0 });
+    // İşlenmiş metal, eloksallı alaşım, mat polimer ve eldiven dikişi (ışığa farklı tepki)
+    this.gunSteel = new THREE.MeshStandardMaterial({ color: 0x52585e, roughness: 0.26, metalness: 0.92 });
+    this.gunAlloy = new THREE.MeshStandardMaterial({ color: 0x2a2f34, roughness: 0.42, metalness: 0.78 });
+    this.gunBlack = new THREE.MeshStandardMaterial({ color: 0x15181b, roughness: 0.52, metalness: 0.62 });
+    this.gunPolymer = std(polymer, { color: 0x8e9398, roughness: 0.76, metalness: 0.06 }, 0.32);
+    this.gloveSeam = new THREE.MeshStandardMaterial({ color: 0x2f3538, roughness: 0.88, metalness: 0.04 });
+    this.brass = new THREE.MeshStandardMaterial({ color: 0xd4a442, roughness: 0.25, metalness: 0.96 });
+    this.rubber = new THREE.MeshStandardMaterial({ color: 0x0e0f10, roughness: 0.96, metalness: 0 });
     this.pipe = new THREE.MeshStandardMaterial({ color: 0x6a7378, roughness: 0.55, metalness: 0.7 });
     this.trayMetal = new THREE.MeshStandardMaterial({ color: 0x4a5052, roughness: 0.5, metalness: 0.85 });
     this.lineYellow = new THREE.MeshStandardMaterial({ color: 0xb8901c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });

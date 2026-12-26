@@ -1,0 +1,667 @@
+import * as THREE from 'three';
+import { Materials } from '../assets/Materials';
+import { AudioEngine } from '../audio/Audio';
+import { Input } from './Input';
+import { Player } from '../player/Player';
+import { WeaponManager } from '../weapons/WeaponManager';
+import { WeaponView } from '../weapons/WeaponView';
+import { Level, LevelEvents } from '../world/Level';
+import { TestArena } from '../world/TestArena';
+import { HUD, ScreenMode } from '../ui/HUD';
+import { loadSettings, saveSettings, Settings } from '../save/Save';
+import { Infected, WorldCtx } from '../enemies/Infected';
+import { isInfectedGlbLoaded, preloadInfectedModel } from '../enemies/InfectedModelLoader';
+
+const FIXED_DT = 1 / 60;
+type ActiveWorld = Level | TestArena;
+
+export class Game {
+  private renderer: THREE.WebGLRenderer;
+  private rendererName = 'unknown';
+  private camera: THREE.PerspectiveCamera;
+  private mats: Materials;
+  private audio = new AudioEngine();
+  private input: Input;
+  private settings: Settings;
+  private hud: HUD;
+  private level!: ActiveWorld;
+  private isArena = false;
+  private player!: Player;
+  private weapons = new WeaponManager();
+  private weaponView!: WeaponView;
+  private flashlight!: THREE.SpotLight;
+  private flashTarget!: THREE.Object3D;
+
+  private mode: ScreenMode = 'menu';
+  private objective = 'Güvenlik terminalini incele';
+  private elapsed = 0;
+  private kills = 0;
+  private time = 0;
+  private acc = 0;
+  private lastTs = 0;
+  private fpsAcc = 0;
+  private fpsFrames = 0;
+  private fps = 60;
+  private frameMs = 16.6;
+  private lockWanted = false;
+  private raf = 0;
+  private shotBlockSprint = 0;
+
+  constructor(private canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
+    this.settings = loadSettings();
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.25;
+    this.renderer.shadowMap.enabled = this.settings.shadows;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    // Gerçek grafik işleyici bilgisini oku (SwiftShader vs donanım GPU ayrımı)
+    const gl = this.renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    this.rendererName = String(
+      dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    );
+
+    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.mats = new Materials(maxAniso);
+    this.audio.setVolume(this.settings.volume);
+
+    this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.05, 80);
+    this.input = new Input(canvas);
+    this.input.onLockChange = (locked) => {
+      if (!locked && this.mode === 'playing' && this.lockWanted) {
+        this.pauseGame();
+      }
+    };
+
+    this.hud = new HUD(uiRoot, this.settings, {
+      onStart: () => this.startGame(false),
+      onStartArena: () => this.startGame(true),
+      onResume: () => this.resumeGame(),
+      onRestart: () => this.restartGame(),
+      onMenu: () => this.goToMenu(),
+      onSettingsChange: (s) => this.applySettings(s),
+    });
+
+    const startArena = import.meta.env.DEV && new URLSearchParams(window.location.search).get('arena') === '1';
+    this.buildWorld(startArena);
+
+    // GLB enfekte modelini yükle ve sahnedeki tüm enfektelere bağla
+    void preloadInfectedModel('./models/infected.glb').then((ok) => {
+      if (ok && this.level) this.level.attachGlbToAll();
+    });
+
+    if (startArena) {
+      this.mode = 'playing';
+      this.lockWanted = false;
+      this.hud.setMode('playing');
+    }
+
+    window.addEventListener('resize', () => this.onResize());
+    this.exposeDebug();
+    this.lastTs = performance.now();
+    this.raf = requestAnimationFrame((ts) => this.loop(ts));
+  }
+
+  private buildWorld(arenaMode: boolean): void {
+    this.isArena = Boolean(import.meta.env.DEV && arenaMode);
+    if (this.level) {
+      this.weaponView?.clearCasings();
+      this.level.dispose();
+    }
+
+    const events: LevelEvents = {
+      onTerminalUsed: () => {
+        this.audio.beep(true);
+        this.objective = 'Bakım geçidinden jeneratör odasına ulaş';
+        this.hud.toast('Güç kesik! Bakım geçidinden jeneratörü çalıştır.', 4.0);
+      },
+      onPowerOn: () => {
+        this.audio.generatorStart(this.level.genPos);
+        this.audio.powerSurge(this.level.genPos);
+        this.audio.alarm({ x: 0, y: 2.5, z: -7 });
+        this.objective = 'Güvenlik noktasına dön ve depoya geç';
+        this.hud.toast('Jeneratör aktif! Güvenlik kapısının kilidi açıldı.', 4.2);
+      },
+      onLampOn: (pos) => this.audio.lampOn(pos),
+      onAmmoPickup: (amount) => {
+        // Evrensel mühimmat paketi (12 → 1x, 24 → 2x)
+        const mult = amount >= 24 ? 2 : 1;
+        this.weapons.addUniversalAmmo(mult);
+        this.audio.pickup();
+        this.hud.toast(`Mühimmat alındı (tüm silahlar +${mult === 2 ? '2' : '1'} şarjör)`, 2.2);
+      },
+      onMedkitPickup: (amount) => {
+        if (!this.player.heal(amount)) {
+          this.hud.toast('Sağlığın zaten tam.', 1.8);
+          return false;
+        }
+        this.audio.pickup();
+        this.hud.toast(`+${amount} sağlık yenilendi`, 2.0);
+        return true;
+      },
+      onDoorMove: (pos, open) => this.audio.door(pos, open),
+    };
+
+    if (this.isArena) {
+      this.level = new TestArena(this.mats, {
+        ...events,
+        onRefillAmmo: () => {
+          this.weapons.refillAll();
+          this.audio.pickup();
+          this.hud.toast('Tüm silahlar dolduruldu.', 2.0);
+        },
+        onRespawnEnemies: () => {
+          this.audio.beep(true);
+          this.hud.toast('Enfekteler yeniden canlandırıldı.', 2.0);
+        },
+      });
+      this.player = new Player(0, 2.2, 0);
+      this.objective = 'DEV TEST ALANI — 1–4 Silah Değiştir · E İkmal';
+    } else {
+      this.level = new Level(this.mats, events);
+      this.player = new Player(0, 2.2, 0);
+      this.objective = 'Güvenlik terminalini incele';
+    }
+
+    this.level.attachGlbToAll();
+    this.weapons.reset();
+    this.weaponView = new WeaponView(this.mats, this.level.scene);
+    this.weaponView.setActive(this.weapons.active.spec.id);
+
+    this.flashlight = new THREE.SpotLight(0xfff0d4, this.isArena ? 8.0 : 15.0, 24, Math.PI * 0.22, 0.5, 1.35);
+    this.flashlight.position.set(0.14, -0.06, -0.1);
+    this.flashlight.castShadow = this.settings.shadows;
+    this.flashlight.shadow.mapSize.set(1024, 1024);
+    this.flashlight.shadow.bias = -0.0012;
+    this.flashTarget = new THREE.Object3D();
+    this.flashTarget.position.set(0, -0.04, -5);
+    this.flashlight.target = this.flashTarget;
+
+    while (this.camera.children.length > 0) this.camera.remove(this.camera.children[0]);
+    this.camera.add(this.weaponView.root, this.flashlight, this.flashTarget);
+    this.level.scene.add(this.camera);
+
+    this.elapsed = 0;
+    this.kills = 0;
+    this.shotBlockSprint = 0;
+  }
+
+  private applySettings(s: Settings): void {
+    this.settings = s;
+    saveSettings(s);
+    this.audio.setVolume(s.volume);
+    this.renderer.shadowMap.enabled = s.shadows;
+    this.flashlight.castShadow = s.shadows;
+    if (this.mode !== 'playing') {
+      this.camera.fov = s.fov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private onResize(): void {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  startGame(arena = false): void {
+    this.audio.init();
+    this.audio.startAmbient();
+    this.audio.resume();
+    if (arena !== this.isArena) this.buildWorld(arena);
+    this.input.clearAll();
+    this.mode = 'playing';
+    this.lockWanted = true;
+    this.hud.setMode('playing');
+    this.input.lock();
+  }
+
+  resumeGame(): void {
+    this.audio.resume();
+    this.input.clearAll();
+    this.mode = 'playing';
+    this.lockWanted = true;
+    this.hud.setMode('playing');
+    this.input.lock();
+  }
+
+  pauseGame(): void {
+    this.mode = 'paused';
+    this.lockWanted = false;
+    this.input.unlock();
+    this.hud.setMode('paused');
+  }
+
+  restartGame(): void {
+    this.audio.stopAmbient();
+    this.audio.init();
+    this.audio.startAmbient();
+    this.audio.resume();
+    this.buildWorld(this.isArena);
+    this.input.clearAll();
+    this.mode = 'playing';
+    this.lockWanted = true;
+    this.hud.setMode('playing');
+    this.hud.toast('Görev yeniden başlatıldı.', 2.2);
+    this.input.lock();
+  }
+
+  goToMenu(): void {
+    this.audio.stopAmbient();
+    this.buildWorld(false);
+    this.input.clearAll();
+    this.mode = 'menu';
+    this.lockWanted = false;
+    this.input.unlock();
+    this.hud.setMode('menu');
+  }
+
+  private fireShot(): void {
+    const weapon = this.weapons.active;
+    const spec = weapon.spec;
+    const baseFwd = this.player.getForward();
+    const ox = this.player.x, oy = this.player.eyeY, oz = this.player.z;
+    const maxDist = 50;
+    const spread = this.player.ads ? spec.adsSpread : spec.spread;
+    const ctx = this.makeWorldCtx();
+
+    // Silahın dikey/yatay eksenleri (saçma dağılımı için)
+    const upRef = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(baseFwd, upRef).normalize();
+    const up = new THREE.Vector3().crossVectors(right, baseFwd).normalize();
+
+    let hitAny = false;
+    let critAny = false;
+    const damagedIds = new Set<number>();
+
+    for (let p = 0; p < spec.pellets; p++) {
+      const fwd = baseFwd.clone();
+      if (spread > 0) {
+        const sx = (Math.random() - 0.5) * 2 * spread;
+        const sy = (Math.random() - 0.5) * 2 * spread;
+        fwd.addScaledVector(right, sx).addScaledVector(up, sy).normalize();
+      }
+
+      const wallHit = this.level.world.raycast(ox, oy, oz, fwd.x, fwd.y, fwd.z, maxDist);
+      let bestDist = wallHit ? wallHit.dist : maxDist;
+      let hitEnemy: { inf: Infected; zone: 'head' | 'body' | 'legs'; dist: number } | null = null;
+
+      for (const inf of this.level.infected) {
+        const h = inf.rayHit(ox, oy, oz, fwd.x, fwd.y, fwd.z, bestDist);
+        if (h && h.dist < bestDist) {
+          bestDist = h.dist;
+          hitEnemy = { inf, zone: h.zone, dist: h.dist };
+        }
+      }
+
+      const hitPos = new THREE.Vector3(ox + fwd.x * bestDist, oy + fwd.y * bestDist, oz + fwd.z * bestDist);
+
+      if (hitEnemy) {
+        const dmg = weapon.damageFor(hitEnemy.zone, hitEnemy.dist);
+        const killed = hitEnemy.inf.damage(dmg, hitEnemy.zone, ctx);
+        this.level.spawnImpact(hitPos, 'blood');
+        if (!damagedIds.has(hitEnemy.inf.id)) {
+          damagedIds.add(hitEnemy.inf.id);
+          this.audio.fleshHit(hitPos, hitEnemy.zone === 'head');
+        }
+        hitAny = true;
+        if (hitEnemy.zone === 'head') critAny = true;
+        if (killed) {
+          this.kills++;
+          this.audio.death(hitEnemy.inf.position);
+        }
+      } else if (wallHit && p % 2 === 0) {
+        this.level.spawnImpact(hitPos, 'wall');
+        if (p === 0) this.audio.impact(hitPos);
+      }
+    }
+
+    if (hitAny) {
+      this.audio.hitMarker();
+      this.hud.hitmarker(critAny);
+    }
+
+    // Silah sesi yakındaki enfekteleri uyandırır
+    for (const inf of this.level.infected) {
+      if (inf.state === 'dormant' && Math.hypot(inf.body.x - ox, inf.body.z - oz) < (spec.id === 'shotgun' ? 18 : 13)) {
+        inf.wake(0.35);
+      }
+    }
+
+    this.shotBlockSprint = 0.25;
+    this.player.shake = Math.min(1, this.player.shake + (spec.id === 'shotgun' ? 0.34 : spec.id === 'rifle' ? 0.16 : 0.1));
+  }
+
+  private makeWorldCtx(): WorldCtx {
+    return {
+      world: this.level.world,
+      nav: this.level.nav,
+      player: { x: this.player.x, y: this.player.y, z: this.player.z, alive: this.player.alive },
+      time: this.time,
+      damagePlayer: (amt, from) => {
+        if (this.mode !== 'playing') return;
+        this.player.damage(amt, from);
+        this.audio.hurt();
+        if (!this.player.alive) {
+          this.mode = 'dead';
+          this.lockWanted = false;
+          this.input.unlock();
+          this.hud.showStats('dead', this.elapsed, this.kills, this.level.infected.length, this.settings.bestTime);
+          this.hud.setMode('dead');
+        }
+      },
+      onStep: (pos) => this.audio.enemyStep(pos),
+      onGroan: (pos, i) => this.audio.groan(pos, i),
+      onWindup: (pos) => this.audio.enemyWindup(pos),
+      onSwing: (pos) => this.audio.enemySwing(pos),
+      onScreamPrep: (pos) => {
+        this.audio.screamPrep(pos);
+        this.hud.toast('UYARI: Çığlıkçı hazırlanıyor — vur ve sustur!', 2.2);
+      },
+      onScreamBlast: (pos, radius) => {
+        this.audio.screamBlast(pos);
+        this.hud.toast('Çığlık! Yakındaki enfekteler sese yöneliyor!', 2.6);
+        for (const inf of this.level.infected) {
+          if (inf.alive && Math.hypot(inf.body.x - pos.x, inf.body.z - pos.z) <= radius) {
+            inf.wake(0);
+          }
+        }
+      },
+      onScreamInterrupted: () => {
+        this.audio.screamInterrupt();
+        this.hud.toast('Çığlık kesildi!', 1.5);
+      },
+    };
+  }
+
+  private findNearestInteractable() {
+    let best: typeof this.level.interactables[number] | null = null;
+    let bestD = Infinity;
+    for (const it of this.level.interactables) {
+      if (!it.enabled || it.used) continue;
+      const d = Math.hypot(it.pos.x - this.player.x, it.pos.z - this.player.z);
+      if (d <= it.radius && d < bestD) {
+        best = it; bestD = d;
+      }
+    }
+    return best;
+  }
+
+  private stepFixed(dt: number): void {
+    this.elapsed += dt;
+    this.shotBlockSprint = Math.max(0, this.shotBlockSprint - dt);
+
+    const activeSpec = this.weapons.active.spec;
+    this.player.update(
+      dt,
+      this.input,
+      this.level.world,
+      this.settings.fov,
+      {
+        onFootstep: (run, crouch) => this.audio.footstep(run, crouch),
+        onLand: () => this.audio.land(),
+        onJump: () => this.audio.jump(),
+        onFlashlightToggle: () => this.audio.beep(this.player.flashlightOn),
+      },
+      { blockSprint: this.shotBlockSprint > 0 || this.weapons.switching, adsFovDelta: activeSpec.adsFovDelta },
+    );
+
+    // Etkileşim
+    const near = this.findNearestInteractable();
+    if (this.input.hit('KeyE')) {
+      if (near) {
+        near.used = true;
+        near.onUse();
+      } else if (this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6) {
+        this.audio.denied();
+        this.hud.toast('Kapı kilitli! Önce jeneratörü çalıştır.', 2.6);
+      }
+    }
+
+    // Silah geçişi: 1–4 tuşları ve fare tekerleği
+    if (this.player.alive) {
+      if (this.input.hit('Digit1')) this.weapons.select(0);
+      else if (this.input.hit('Digit2')) this.weapons.select(1);
+      else if (this.input.hit('Digit3')) this.weapons.select(2);
+      else if (this.input.hit('Digit4')) this.weapons.select(3);
+      else if (this.input.wheelDelta !== 0) this.weapons.cycle(this.input.wheelDelta);
+
+      const wantFire = activeSpec.auto ? this.input.mouseDown(0) : this.input.mouseHit(0);
+      if (wantFire) this.weapons.tryFire();
+      if (this.input.hit('KeyR')) this.weapons.tryReload();
+    }
+
+    const events = this.weapons.update(dt);
+    for (const { id, event } of events) {
+      if (event === 'shot') {
+        const sp = this.weapons.active.spec;
+        this.audio.shotWeapon(id);
+        this.weaponView.onShot(id, this.camera, sp.recoilKick, sp.recoilPitch);
+        this.fireShot();
+      } else if (event === 'dry') this.audio.dry();
+      else if (event === 'magOut') this.audio.magOut();
+      else if (event === 'magIn') this.audio.magIn();
+      else if (event === 'slideRelease') this.audio.slide();
+      else if (event === 'shellIn') this.audio.shellIn();
+      else if (event === 'pump') {
+        this.audio.pump();
+        this.weaponView.triggerPump();
+      } else if (event === 'switchDone') {
+        this.audio.weaponSwitch();
+        this.weaponView.setActive(id);
+      }
+    }
+
+    const actors = [
+      { x: this.player.x, z: this.player.z },
+      ...this.level.infected.filter((i) => i.alive).map((i) => ({ x: i.body.x, z: i.body.z })),
+    ];
+    this.level.update(dt, this.time, actors);
+
+    const ctx = this.makeWorldCtx();
+    for (const inf of this.level.infected) inf.update(dt, ctx, this.level.infected);
+
+    const fwd = this.player.getForward();
+    this.audio.setListener({ x: this.player.x, y: this.player.eyeY, z: this.player.z }, fwd);
+    this.audio.tick(dt, { x: this.player.x, y: this.player.eyeY, z: this.player.z }, this.player.hp / this.player.maxHp);
+
+    if (this.player.alive && this.level.inExitZone(this.player.x, this.player.z)) {
+      this.mode = 'victory';
+      this.lockWanted = false;
+      this.input.unlock();
+      if (this.settings.bestTime === null || this.elapsed < this.settings.bestTime) {
+        this.settings.bestTime = this.elapsed;
+        saveSettings(this.settings);
+      }
+      this.hud.showStats('victory', this.elapsed, this.kills, this.level.infected.length, this.settings.bestTime);
+      this.hud.setMode('victory');
+    }
+  }
+
+  private loop(ts: number): void {
+    this.raf = requestAnimationFrame((t) => this.loop(t));
+    const rawDt = (ts - this.lastTs) / 1000;
+    this.lastTs = ts;
+    const dt = Math.min(0.05, Math.max(0.0001, rawDt));
+    this.time += dt;
+
+    this.fpsAcc += rawDt;
+    this.fpsFrames++;
+    if (this.fpsAcc >= 0.4) {
+      this.fps = this.fpsFrames / this.fpsAcc;
+      this.frameMs = (this.fpsAcc / this.fpsFrames) * 1000;
+      this.fpsAcc = 0; this.fpsFrames = 0;
+      this.hud.updatePerf(this.fps, this.frameMs, this.renderer.info.render.calls, this.renderer.info.render.triangles);
+    }
+
+    if (this.input.hit('F3')) this.hud.togglePerf();
+    if (this.input.hit('Escape')) {
+      if (this.mode === 'playing') this.pauseGame();
+      else if (this.mode === 'paused') this.resumeGame();
+    }
+
+    if (this.mode === 'menu') {
+      this.weaponView.root.visible = false;
+      this.flashlight.intensity = 10;
+      const sx = Math.sin(this.time * 0.22) * 0.7;
+      const sy = 1.68 + Math.sin(this.time * 0.45) * 0.06;
+      this.camera.position.set(-0.6 + sx, sy, 2.35);
+      this.camera.lookAt(-0.4, 1.35, -7.2);
+      this.level.update(dt, this.time, []);
+      this.level.infected.forEach((inf) => inf.update(dt, this.makeWorldCtx(), this.level.infected));
+    } else if (this.mode === 'playing') {
+      this.weaponView.root.visible = true;
+      this.flashlight.intensity = this.player.flashlightOn ? (this.isArena ? 8.0 : 15.0) : 0;
+      this.player.applyLook(this.input.dx, this.input.dy, this.settings.sensitivity);
+
+      this.acc = Math.min(0.1, this.acc + dt);
+      while (this.acc >= FIXED_DT) {
+        this.stepFixed(FIXED_DT);
+        this.acc -= FIXED_DT;
+      }
+
+      this.player.applyCamera(this.camera, this.time);
+      this.weaponView.update(dt, this.weapons.active, {
+        ads: this.player.ads,
+        sprinting: this.player.sprinting,
+        speedNorm: this.player.speedNorm,
+        bobPhase: this.player.bobPhase,
+        lookLag: this.player.lookLag,
+        switchOffset: this.weapons.switchOffset,
+        time: this.time,
+        onCasingBounce: (p) => this.audio.casing(p),
+      });
+
+      const near = this.findNearestInteractable();
+      const lockedPrompt = !near && this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6
+        ? '[Kilitli] Güvenlik Kapısı — Güç Gerekli'
+        : null;
+      const active = this.weapons.active;
+      this.hud.update(dt, {
+        hp: this.player.hp,
+        maxHp: this.player.maxHp,
+        stamina: this.player.stamina,
+        exhausted: this.player.exhausted,
+        weaponName: active.spec.name,
+        activeSlot: this.weapons.activeIndex,
+        mag: active.mag,
+        reserve: active.reserve,
+        reloading: active.reloading,
+        ads: this.player.ads,
+        flashlight: this.player.flashlightOn,
+        objective: this.objective,
+        interact: near ? near.label : lockedPrompt,
+        hurtFlash: this.player.hurtFlash,
+        alarm: !this.isArena && this.level.powerOn,
+      }, this.time);
+    }
+
+    this.renderer.render(this.level.scene, this.camera);
+    this.input.endFrame();
+  }
+
+  /** Otomatik tarayıcı testi için salt-okunur tanılama arabirimi. */
+  private exposeDebug(): void {
+    (window as unknown as Record<string, unknown>).__SEKTOR7__ = {
+      getState: () => {
+        const w = this.weapons.active;
+        return {
+          mode: this.mode,
+          arena: this.isArena,
+          fps: Number(this.fps.toFixed(1)),
+          frameMs: Number(this.frameMs.toFixed(2)),
+          drawCalls: this.renderer.info.render.calls,
+          triangles: this.renderer.info.render.triangles,
+          webgl2: this.renderer.capabilities.isWebGL2,
+          rendererName: this.rendererName,
+          glbLoaded: isInfectedGlbLoaded(),
+          player: {
+            x: Number(this.player.x.toFixed(2)),
+            y: Number(this.player.y.toFixed(2)),
+            z: Number(this.player.z.toFixed(2)),
+            yaw: Number(this.player.yaw.toFixed(3)),
+            pitch: Number(this.player.pitch.toFixed(3)),
+            hp: this.player.hp,
+            stamina: Number(this.player.stamina.toFixed(1)),
+            exhausted: this.player.exhausted,
+            crouching: this.player.crouching,
+            flashlightOn: this.player.flashlightOn,
+          },
+          activeWeapon: w.spec.id,
+          ammo: { mag: w.mag, reserve: w.reserve, reloading: w.reloading },
+          weapons: this.weapons.weapons.map((wp) => ({
+            id: wp.spec.id,
+            mag: wp.mag,
+            reserve: wp.reserve,
+            reloading: wp.reloading,
+            shellPhase: wp.shellPhase,
+          })),
+          powerOn: this.level.powerOn,
+          terminalUsed: this.level.terminalUsed,
+          securityDoorLocked: this.level.securityDoor.locked,
+          securityDoorOpen: Number(this.level.securityDoor.open.toFixed(2)),
+          maintenanceDoorOpen: Number(this.level.maintenanceDoor.open.toFixed(2)),
+          kills: this.kills,
+          elapsed: Number(this.elapsed.toFixed(2)),
+          objective: this.objective,
+          infected: this.level.infected.map((i) => ({
+            id: i.id,
+            type: i.type,
+            usingGlb: i.usingGlb,
+            state: i.state,
+            hp: i.hp,
+            maxHp: i.spec.hp,
+            x: Number(i.body.x.toFixed(2)),
+            z: Number(i.body.z.toFixed(2)),
+          })),
+        };
+      },
+      setView: (yaw: number, pitch: number) => { this.player.yaw = yaw; this.player.pitch = pitch; },
+      damagePlayer: (amt: number) => { this.makeWorldCtx().damagePlayer(amt, { x: 0, z: 0 }); },
+      teleport: (x: number, z: number, yaw?: number) => {
+        this.player.body.x = x; this.player.body.z = z;
+        if (yaw !== undefined) this.player.yaw = yaw;
+      },
+      interact: () => {
+        const near = this.findNearestInteractable();
+        if (near) { near.used = true; near.onUse(); return near.id; }
+        return null;
+      },
+      selectWeapon: (idx: number) => {
+        this.weapons.select(idx);
+        // Anında geçiş (ekran görüntüsü testlerinde)
+        this.weapons.activeIndex = Math.max(0, Math.min(3, idx));
+        this.weapons.pendingIndex = -1;
+        this.weapons.switchPhase = 'idle';
+        this.weaponView.setActive(this.weapons.active.spec.id);
+      },
+      reloadWeapon: () => this.weapons.tryReload(),
+      fire: () => {
+        const ok = this.weapons.tryFire();
+        if (ok) {
+          for (const { id, event } of this.weapons.update(0.001)) {
+            if (event === 'shot') {
+              const sp = this.weapons.active.spec;
+              this.audio.shotWeapon(id);
+              this.weaponView.onShot(id, this.camera, sp.recoilKick, sp.recoilPitch);
+              this.fireShot();
+            }
+          }
+        }
+        return ok;
+      },
+    };
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.raf);
+    this.audio.stopAmbient();
+    this.level.dispose();
+    this.renderer.dispose();
+  }
+}

@@ -1,0 +1,387 @@
+import type { Settings } from '../save/Save';
+
+export type ScreenMode = 'menu' | 'playing' | 'paused' | 'dead' | 'victory';
+
+export interface HudState {
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  exhausted: boolean;
+  weaponName: string;
+  activeSlot: number;
+  mag: number;
+  reserve: number;
+  reloading: boolean;
+  ads: boolean;
+  flashlight: boolean;
+  objective: string;
+  interact: string | null;
+  hurtFlash: number;
+  alarm: boolean;
+}
+
+export interface HudCallbacks {
+  onStart(): void;
+  onStartArena?(): void;
+  onResume(): void;
+  onRestart(): void;
+  onMenu(): void;
+  onSettingsChange(s: Settings): void;
+}
+
+export class HUD {
+  private root: HTMLElement;
+  private damageEl!: HTMLElement;
+  private alarmEl!: HTMLElement;
+  private hudEl!: HTMLElement;
+  private objEl!: HTMLElement;
+  private crossEl!: HTMLElement;
+  private hitEl!: HTMLElement;
+  private interactEl!: HTMLElement;
+  private toastEl!: HTMLElement;
+  private hpBox!: HTMLElement;
+  private hpVal!: HTMLElement;
+  private hpBar!: HTMLElement;
+  private stamBar!: HTMLElement;
+  private weaponNameEl!: HTMLElement;
+  private slotEls: HTMLElement[] = [];
+  private ammoMag!: HTMLElement;
+  private ammoRes!: HTMLElement;
+  private ammoStatus!: HTMLElement;
+  private perfEl!: HTMLElement;
+  private menuEl!: HTMLElement;
+  private pauseEl!: HTMLElement;
+  private settingsEl!: HTMLElement;
+  private controlsEl!: HTMLElement;
+  private deadEl!: HTMLElement;
+  private victoryEl!: HTMLElement;
+  private deadStats!: HTMLElement;
+  private victoryStats!: HTMLElement;
+
+  private toastTimer = 0;
+  private hitTimer = 0;
+  private subBack: 'menu' | 'paused' = 'menu';
+  private perfVisible = false;
+
+  constructor(container: HTMLElement, private settings: Settings, private cb: HudCallbacks) {
+    this.root = container;
+    this.build();
+  }
+
+  private build(): void {
+    this.root.innerHTML = `
+      <div class="vignette"></div>
+      <div class="damage-flash" id="dmg-flash"></div>
+      <div class="alarm-tint" id="alarm-tint"></div>
+
+      <div class="hud" id="hud">
+        <div class="hud-objective">
+          <div class="label">GÖREV</div>
+          <div id="hud-obj">Güvenlik terminalini incele</div>
+        </div>
+        <div class="hud-perf" id="hud-perf"></div>
+        <div class="hud-toast" id="hud-toast"></div>
+        <div class="hud-crosshair" id="hud-cross">
+          <span class="bar top"></span><span class="bar bot"></span>
+          <span class="bar lft"></span><span class="bar rgt"></span>
+          <span class="dot"></span>
+        </div>
+        <div class="hud-hitmarker" id="hud-hit">
+          <span class="h1"></span><span class="h2"></span>
+          <span class="h3"></span><span class="h4"></span>
+        </div>
+        <div class="hud-interact" id="hud-interact"></div>
+        <div class="hud-keys-hint">WASD Hareket · 1–4 / Tekerlek Silah · Sol Tık Ateş · Sağ Tık Nişan · R Doldur · F Fener · E Etkileşim</div>
+        <div class="hud-bottom">
+          <div class="hud-health" id="hud-hp-box">
+            <div class="unit">SAĞLIK / DAYANIKLILIK</div>
+            <div class="val" id="hud-hp">100</div>
+            <div class="bar-bg"><div class="bar-fill" id="hud-hp-bar" style="width:100%"></div></div>
+            <div class="hud-stamina-bg"><div class="hud-stamina-fill" id="hud-stam-bar" style="width:100%"></div></div>
+          </div>
+          <div class="hud-right">
+            <div class="hud-weapon-slots" id="hud-slots">
+              <div class="hud-slot active" data-slot="0"><span class="num">1</span>TABANCA</div>
+              <div class="hud-slot" data-slot="1"><span class="num">2</span>POMPALI</div>
+              <div class="hud-slot" data-slot="2"><span class="num">3</span>H. MAKİNELİ</div>
+              <div class="hud-slot" data-slot="3"><span class="num">4</span>T. TÜFEK</div>
+            </div>
+            <div class="hud-ammo">
+              <div class="weapon-name" id="hud-wname">9MM TABANCA</div>
+              <div class="nums"><span id="hud-mag">12</span> <span class="res">/ <span id="hud-res">24</span></span></div>
+              <div class="status" id="hud-ammo-status"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="overlay menu-left active" id="scr-menu">
+        <div class="panel transparent">
+          <div class="tag">BİRİM 03 · 1. AŞAMA</div>
+          <div class="title">SEKTÖR-7</div>
+          <div class="subtitle">KARANTİNA PROTOKOLÜ</div>
+          <div class="btn-col">
+            <button class="btn primary" id="btn-play">Oyuna Başla</button>
+            ${import.meta.env.DEV ? '<button class="btn" id="btn-arena">Test Alanı (DEV)</button>' : ''}
+            <button class="btn" id="btn-menu-settings">Ayarlar</button>
+            <button class="btn" id="btn-menu-controls">Kontroller</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="overlay" id="scr-pause">
+        <div class="panel">
+          <div class="tag">DURAKLATILDI</div>
+          <h2>SEKTÖR-7</h2>
+          <div class="btn-col">
+            <button class="btn primary" id="btn-resume">Devam Et</button>
+            <button class="btn" id="btn-pause-settings">Ayarlar</button>
+            <button class="btn" id="btn-pause-controls">Kontroller</button>
+            <button class="btn" id="btn-pause-restart">Yeniden Başlat</button>
+            <button class="btn danger" id="btn-pause-menu">Ana Menü</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="overlay" id="scr-settings">
+        <div class="panel">
+          <div class="tag">SİSTEM</div>
+          <h2>AYARLAR</h2>
+          <div class="setting-row">
+            <label for="opt-sens">Fare Hassasiyeti</label>
+            <input type="range" id="opt-sens" min="0.2" max="3" step="0.05" value="${this.settings.sensitivity}" />
+            <span class="val" id="val-sens">${this.settings.sensitivity.toFixed(2)}</span>
+          </div>
+          <div class="setting-row">
+            <label for="opt-fov">Görüş Alanı (FOV)</label>
+            <input type="range" id="opt-fov" min="60" max="100" step="1" value="${this.settings.fov}" />
+            <span class="val" id="val-fov">${this.settings.fov}°</span>
+          </div>
+          <div class="setting-row">
+            <label for="opt-vol">Ses Düzeyi</label>
+            <input type="range" id="opt-vol" min="0" max="1" step="0.05" value="${this.settings.volume}" />
+            <span class="val" id="val-vol">${Math.round(this.settings.volume * 100)}%</span>
+          </div>
+          <div class="setting-row">
+            <label for="opt-shadows">Gölgeler</label>
+            <input type="checkbox" id="opt-shadows" ${this.settings.shadows ? 'checked' : ''} />
+            <span class="val"></span>
+          </div>
+          <div class="btn-col" style="margin-top:16px">
+            <button class="btn primary" id="btn-settings-back">Geri</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="overlay" id="scr-controls">
+        <div class="panel">
+          <div class="tag">TUŞLAR</div>
+          <h2>KONTROLLER</h2>
+          <div class="controls-grid">
+            <kbd>W A S D</kbd><span>Hareket</span>
+            <kbd>Fare</kbd><span>Bakış (Pointer Lock)</span>
+            <kbd>Sol Tık</kbd><span>Ateş Et</span>
+            <kbd>Sağ Tık</kbd><span>Nişan Al</span>
+            <kbd>Shift</kbd><span>Koş</span>
+            <kbd>Ctrl / C</kbd><span>Çömel</span>
+            <kbd>Space</kbd><span>Zıpla</span>
+            <kbd>R</kbd><span>Şarjör Değiştir</span>
+            <kbd>F</kbd><span>El Feneri</span>
+            <kbd>E</kbd><span>Etkileşim</span>
+            <kbd>F3</kbd><span>Performans Bilgisi</span>
+            <kbd>Esc</kbd><span>Duraklat</span>
+          </div>
+          <div class="btn-col">
+            <button class="btn primary" id="btn-controls-back">Geri</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="overlay" id="scr-dead">
+        <div class="panel" style="border-top-color: var(--danger)">
+          <div class="tag" style="color: var(--danger)">BAĞLANTI KOPTU</div>
+          <h2>HAYATTA KALAMADIN</h2>
+          <div class="stats-box" id="dead-stats"></div>
+          <div class="btn-col">
+            <button class="btn primary" id="btn-dead-restart">Yeniden Dene</button>
+            <button class="btn" id="btn-dead-menu">Ana Menü</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="overlay" id="scr-victory">
+        <div class="panel" style="border-top-color: var(--ok)">
+          <div class="tag" style="color: var(--ok)">1. AŞAMA TAMAMLANDI</div>
+          <h2>DEPOYA ULAŞTIN</h2>
+          <p class="desc">Güvenlik kapısı aşıldı ve karanlık depo kontrol altına alındı.</p>
+          <div class="stats-box" id="victory-stats"></div>
+          <div class="btn-col">
+            <button class="btn primary" id="btn-vic-restart">Tekrar Oyna</button>
+            <button class="btn" id="btn-vic-menu">Ana Menü</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const q = (id: string) => this.root.querySelector<HTMLElement>(id)!;
+    this.damageEl = q('#dmg-flash');
+    this.alarmEl = q('#alarm-tint');
+    this.hudEl = q('#hud');
+    this.objEl = q('#hud-obj');
+    this.crossEl = q('#hud-cross');
+    this.hitEl = q('#hud-hit');
+    this.interactEl = q('#hud-interact');
+    this.toastEl = q('#hud-toast');
+    this.hpBox = q('#hud-hp-box');
+    this.hpVal = q('#hud-hp');
+    this.hpBar = q('#hud-hp-bar');
+    this.stamBar = q('#hud-stam-bar');
+    this.weaponNameEl = q('#hud-wname');
+    this.slotEls = Array.from(this.root.querySelectorAll<HTMLElement>('.hud-slot'));
+    this.ammoMag = q('#hud-mag');
+    this.ammoRes = q('#hud-res');
+    this.ammoStatus = q('#hud-ammo-status');
+    this.perfEl = q('#hud-perf');
+    this.menuEl = q('#scr-menu');
+    this.pauseEl = q('#scr-pause');
+    this.settingsEl = q('#scr-settings');
+    this.controlsEl = q('#scr-controls');
+    this.deadEl = q('#scr-dead');
+    this.victoryEl = q('#scr-victory');
+    this.deadStats = q('#dead-stats');
+    this.victoryStats = q('#victory-stats');
+
+    q('#btn-play').onclick = () => this.cb.onStart();
+    const arenaBtn = this.root.querySelector<HTMLElement>('#btn-arena');
+    if (arenaBtn) arenaBtn.onclick = () => this.cb.onStartArena?.();
+    q('#btn-resume').onclick = () => this.cb.onResume();
+    q('#btn-pause-restart').onclick = () => this.cb.onRestart();
+    q('#btn-pause-menu').onclick = () => this.cb.onMenu();
+    q('#btn-dead-restart').onclick = () => this.cb.onRestart();
+    q('#btn-dead-menu').onclick = () => this.cb.onMenu();
+    q('#btn-vic-restart').onclick = () => this.cb.onRestart();
+    q('#btn-vic-menu').onclick = () => this.cb.onMenu();
+
+    q('#btn-menu-settings').onclick = () => { this.subBack = 'menu'; this.showSub('settings'); };
+    q('#btn-pause-settings').onclick = () => { this.subBack = 'paused'; this.showSub('settings'); };
+    q('#btn-menu-controls').onclick = () => { this.subBack = 'menu'; this.showSub('controls'); };
+    q('#btn-pause-controls').onclick = () => { this.subBack = 'paused'; this.showSub('controls'); };
+    q('#btn-settings-back').onclick = () => this.setMode(this.subBack);
+    q('#btn-controls-back').onclick = () => this.setMode(this.subBack);
+
+    const sens = q('#opt-sens') as HTMLInputElement;
+    const fov = q('#opt-fov') as HTMLInputElement;
+    const vol = q('#opt-vol') as HTMLInputElement;
+    const sh = q('#opt-shadows') as HTMLInputElement;
+    sens.oninput = () => {
+      this.settings.sensitivity = parseFloat(sens.value);
+      q('#val-sens').textContent = this.settings.sensitivity.toFixed(2);
+      this.cb.onSettingsChange({ ...this.settings });
+    };
+    fov.oninput = () => {
+      this.settings.fov = parseInt(fov.value, 10);
+      q('#val-fov').textContent = `${this.settings.fov}°`;
+      this.cb.onSettingsChange({ ...this.settings });
+    };
+    vol.oninput = () => {
+      this.settings.volume = parseFloat(vol.value);
+      q('#val-vol').textContent = `${Math.round(this.settings.volume * 100)}%`;
+      this.cb.onSettingsChange({ ...this.settings });
+    };
+    sh.onchange = () => {
+      this.settings.shadows = sh.checked;
+      this.cb.onSettingsChange({ ...this.settings });
+    };
+  }
+
+  private hideAllOverlays(): void {
+    [this.menuEl, this.pauseEl, this.settingsEl, this.controlsEl, this.deadEl, this.victoryEl].forEach((el) => el.classList.remove('active'));
+  }
+
+  private showSub(which: 'settings' | 'controls'): void {
+    this.hideAllOverlays();
+    (which === 'settings' ? this.settingsEl : this.controlsEl).classList.add('active');
+  }
+
+  setMode(mode: ScreenMode): void {
+    this.hideAllOverlays();
+    this.hudEl.classList.toggle('active', mode === 'playing');
+    if (mode === 'menu') this.menuEl.classList.add('active');
+    else if (mode === 'paused') this.pauseEl.classList.add('active');
+    else if (mode === 'dead') this.deadEl.classList.add('active');
+    else if (mode === 'victory') this.victoryEl.classList.add('active');
+  }
+
+  showStats(mode: 'dead' | 'victory', elapsed: number, kills: number, total: number, bestTime: number | null): void {
+    const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const html = `
+      <span class="k">Süre</span><span class="v">${fmt(elapsed)}</span>
+      <span class="k">Etkisizleştirilen</span><span class="v">${kills} / ${total}</span>
+      ${bestTime !== null ? `<span class="k">En İyi Süre</span><span class="v">${fmt(bestTime)}</span>` : ''}
+    `;
+    (mode === 'dead' ? this.deadStats : this.victoryStats).innerHTML = html;
+  }
+
+  toast(msg: string, dur = 3.2): void {
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.add('show');
+    this.toastTimer = dur;
+  }
+
+  hitmarker(crit = false): void {
+    this.hitEl.classList.toggle('crit', crit);
+    this.hitEl.style.opacity = '1';
+    this.hitTimer = 0.14;
+  }
+
+  togglePerf(): void {
+    this.perfVisible = !this.perfVisible;
+    this.perfEl.classList.toggle('show', this.perfVisible);
+  }
+
+  updatePerf(fps: number, frameMs: number, calls: number, tris: number): void {
+    if (!this.perfVisible) return;
+    this.perfEl.textContent = `FPS: ${fps.toFixed(0)} (${frameMs.toFixed(1)} ms)\nDraw: ${calls} | Tri: ${tris}`;
+  }
+
+  update(dt: number, s: HudState, time: number): void {
+    this.objEl.textContent = s.objective;
+    this.hpVal.textContent = String(Math.ceil(s.hp));
+    this.hpBar.style.width = `${Math.max(0, (s.hp / s.maxHp) * 100)}%`;
+    this.hpBox.classList.toggle('low', s.hp <= 30);
+    this.stamBar.style.width = `${Math.max(0, Math.min(100, s.stamina))}%`;
+    this.stamBar.classList.toggle('exhausted', s.exhausted);
+
+    this.weaponNameEl.textContent = s.weaponName.toUpperCase();
+    this.slotEls.forEach((el, i) => el.classList.toggle('active', i === s.activeSlot));
+    this.ammoMag.textContent = String(s.mag);
+    this.ammoRes.textContent = String(s.reserve);
+    this.ammoStatus.textContent = s.reloading
+      ? 'DOLDURULUYOR...'
+      : s.mag === 0
+        ? '[R] ŞARJÖR BOŞ'
+        : s.flashlight
+          ? 'FENER: AÇIK'
+          : 'FENER: KAPALI';
+
+    this.crossEl.style.opacity = s.ads ? '0' : '1';
+    if (s.interact) {
+      this.interactEl.textContent = s.interact;
+      this.interactEl.classList.add('show');
+    } else {
+      this.interactEl.classList.remove('show');
+    }
+
+    this.damageEl.style.opacity = String(Math.max(s.hurtFlash, s.hp <= 25 ? 0.25 + 0.12 * Math.sin(time * 5) : 0));
+    this.alarmEl.style.opacity = s.alarm ? String(0.35 + 0.35 * Math.sin(time * 4.5)) : '0';
+
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.toastEl.classList.remove('show');
+    }
+    if (this.hitTimer > 0) {
+      this.hitTimer -= dt;
+      this.hitEl.style.opacity = String(Math.max(0, this.hitTimer / 0.14));
+    }
+  }
+}

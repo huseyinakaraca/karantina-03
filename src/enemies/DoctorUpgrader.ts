@@ -49,8 +49,8 @@ export function upgradeDoctorModel(model: THREE.Object3D): THREE.MeshStandardMat
     // 0. Yüz/çene geometri deformasyonu: hafif açık çene ve çökük yanak silueti
     if (idx === 0) sculptInfectedJawAndCheeks(geo);
 
-    // 1. Yumuşak normaller (yüzde 78° kıvrım eşiği: burun/kaş hattında sert gölge kırılması olmaz)
-    computeCreasedSmoothNormals(geo, idx === 0 ? 78 : 62);
+    // 1. Yumuşak normaller (yüz/el 82°, saç 86° kıvrım eşiği: kafa, saç ve el köşelerini yumuşatır)
+    computeCreasedSmoothNormals(geo, idx === 0 ? 82 : idx === 3 ? 86 : 62);
 
     // 2. Parçaya göre UV açma (Mesh 0=Cilt/Yüz/El, 1=Önlük, 2=Forma, 3=Saç, 4=Pantolon, 5=Ayakkabı, 6=Stetoskop, 7=Yaka Kartı, 8=Pano)
     generateMeshUVs(geo, idx);
@@ -91,10 +91,12 @@ export function upgradeDoctorModel(model: THREE.Object3D): THREE.MeshStandardMat
       mat.roughness = 1.0;
       mat.metalness = 0.0;
     } else if (idx === 3) {
-      // Saç (mat, kirli)
-      mat.color.setHex(0x8a8c84);
-      mat.roughness = 0.92;
-      mat.metalness = 0.0;
+      // Saç (nemli/dağınık koyu doku + yumuşak siluet — plastik başlık hissini kırar)
+      mat.color.setHex(0x6e6860);
+      mat.normalMap = maps.cloth.normalMap;
+      mat.normalScale.set(0.45, 0.45);
+      mat.roughness = 0.84;
+      mat.metalness = 0.02;
     } else if (idx === 5) {
       // Yıpranmış deri ayakkabı
       mat.color.setHex(0x989690);

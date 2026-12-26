@@ -8,6 +8,7 @@ import { WeaponView } from '../weapons/WeaponView';
 import { RecoilSystem } from '../weapons/Recoil';
 import { Level, LevelEvents } from '../world/Level';
 import { TestArena } from '../world/TestArena';
+import { LookdevEvac } from '../world/LookdevEvac';
 import { HUD, ScreenMode } from '../ui/HUD';
 import {
   CheckpointId, CheckpointSave, GraphicsProfile, loadCheckpoint, loadSettings, saveCheckpoint, saveSettings, Settings,
@@ -16,7 +17,7 @@ import { Infected, WorldCtx } from '../enemies/Infected';
 import { isInfectedGlbLoaded, preloadInfectedModel, setLegacyDoctorMode } from '../enemies/InfectedModelLoader';
 
 const FIXED_DT = 1 / 60;
-type ActiveWorld = Level | TestArena;
+type ActiveWorld = Level | TestArena | LookdevEvac;
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -29,6 +30,7 @@ export class Game {
   private hud: HUD;
   private level!: ActiveWorld;
   private isArena = false;
+  private isLookdev = false;
   private ready = false;
   private loadTimings = { texturesMs: 0, sceneMs: 0, glbMs: 0, shaderCompileMs: 0, totalMs: 0 };
   private player!: Player;
@@ -117,9 +119,11 @@ export class Game {
 
     const qs = new URLSearchParams(window.location.search);
     const arenaParam = qs.get('arena');
-    const startArena = import.meta.env.DEV && (arenaParam === '1' || arenaParam === 'doctor');
-    const doctor4x = import.meta.env.DEV && arenaParam === 'doctor';
+    const startLookdev = qs.get('lookdev') === '1';
+    const startArena = !startLookdev && import.meta.env.DEV && (arenaParam === '1' || arenaParam === 'doctor');
+    const doctor4x = !startLookdev && import.meta.env.DEV && arenaParam === 'doctor';
     if (import.meta.env.DEV && qs.get('legacy') === '1') setLegacyDoctorMode(true);
+    this.isLookdev = startLookdev;
 
     this.hud.setMode('loading');
     this.hud.setReady(false);
@@ -128,11 +132,11 @@ export class Game {
     this.lastTs = performance.now();
     this.raf = requestAnimationFrame((ts) => this.loop(ts));
 
-    void this.bootAsync(maxAniso, startArena, doctor4x);
+    void this.bootAsync(maxAniso, startArena, doctor4x, startLookdev);
   }
 
   /** Ağır başlangıç işlerini (dokular, tesis, GLB, paralel shader derleme) kareler arasına bölerek yürütür. */
-  private async bootAsync(maxAniso: number, startArena: boolean, doctor4x: boolean): Promise<void> {
+  private async bootAsync(maxAniso: number, startArena: boolean, doctor4x: boolean, startLookdev = false): Promise<void> {
     const tBoot = performance.now();
     const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
@@ -149,7 +153,7 @@ export class Game {
     await yieldFrame();
 
     const tScene = performance.now();
-    this.buildWorld(startArena, doctor4x, false);
+    this.buildWorld(startArena, doctor4x, false, startLookdev);
     this.loadTimings.sceneMs = Math.round(performance.now() - tScene);
 
     this.hud.setLoadingStage('Karakterler yükleniyor...');
@@ -171,7 +175,7 @@ export class Game {
     this.ready = true;
     this.hud.setReady(true);
 
-    if (startArena) {
+    if (startArena || startLookdev) {
       this.mode = 'playing';
       this.lockWanted = false;
       this.hud.setMode('playing');
@@ -181,8 +185,9 @@ export class Game {
     }
   }
 
-  private buildWorld(arenaMode: boolean, doctor4x = false, compileSync = true): void {
-    this.isArena = Boolean(import.meta.env.DEV && arenaMode);
+  private buildWorld(arenaMode: boolean, doctor4x = false, compileSync = true, lookdevMode = false): void {
+    this.isLookdev = lookdevMode;
+    this.isArena = !lookdevMode && Boolean(import.meta.env.DEV && arenaMode);
     if (this.level) {
       this.weaponView?.clearCasings();
       this.level.dispose();
@@ -276,7 +281,11 @@ export class Game {
       },
     };
 
-    if (this.isArena) {
+    if (this.isLookdev) {
+      this.level = new LookdevEvac(this.mats, events);
+      this.player = new Player(0, -49.2, 0);
+      this.objective = 'LOOKDEV — Yağmurlu Tahliye Rampası · Pompalı · Doktor (3 m)';
+    } else if (this.isArena) {
       this.level = new TestArena(this.mats, {
         ...events,
         onRefillAmmo: () => {
@@ -298,8 +307,12 @@ export class Game {
     }
 
     this.level.attachGlbToAll();
-    // Ana senaryoda yalnızca tabanca açık başlar; test alanında 4 silah doğrudan erişilebilir
-    this.weapons.reset(this.isArena);
+    // Ana senaryoda yalnızca tabanca açık; test alanı ve lookdev'de pompalı dahil erişim açık
+    this.weapons.reset(this.isArena || this.isLookdev);
+    if (this.isLookdev) {
+      this.weapons.activeIndex = 1; // Pompalı tüfek
+      this.weapons.weapons[1].reserve = 96;
+    }
     this.recoil.reset();
     this.forceAds = false;
     this.weaponView = new WeaponView(this.mats, this.level.scene);

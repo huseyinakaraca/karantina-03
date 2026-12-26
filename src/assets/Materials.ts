@@ -106,12 +106,32 @@ export class Materials {
       color: 0xb8d4d8, map: crackedGlassTexture(), transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0,
       side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 0.4,
     });
-    // İşlenmiş koyu silah çeliği, eloksallı alaşım, mat polimer ve eldiven dikişi (kontrollü metal yansıması)
-    this.gunSteel = new THREE.MeshStandardMaterial({ color: 0x4c545c, roughness: 0.32, metalness: 0.82, envMapIntensity: 0.95 });
-    this.gunAlloy = new THREE.MeshStandardMaterial({ color: 0x353c44, roughness: 0.44, metalness: 0.65, envMapIntensity: 0.80 });
+    // İşlenmiş koyu silah çeliği (ince işleme izleri + sınırlı kenar aşınması), eloksallı alaşım ve mat eldiven kumaşı
+    const metalTex = this.buildMachinedMetalTextures(aniso);
+    this.gunSteel = new THREE.MeshStandardMaterial({
+      color: 0x5c646c,
+      map: metalTex.map,
+      normalMap: metalTex.normalMap,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: metalTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.84,
+      envMapIntensity: 1.05,
+    });
+    this.gunAlloy = new THREE.MeshStandardMaterial({
+      color: 0x3d444c,
+      map: metalTex.map,
+      normalMap: metalTex.normalMap,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughnessMap: metalTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.68,
+      envMapIntensity: 0.88,
+    });
     this.gunBlack = new THREE.MeshStandardMaterial({ color: 0x262c32, roughness: 0.50, metalness: 0.45, envMapIntensity: 0.72 });
     this.gunPolymer = std(polymer, { color: 0xa6aeb5, roughness: 0.78, metalness: 0.05 }, 0.38);
-    this.gloveSeam = new THREE.MeshStandardMaterial({ color: 0x525b62, roughness: 0.88, metalness: 0.04 });
+    this.gloveSeam = new THREE.MeshStandardMaterial({ color: 0x3b4248, roughness: 0.90, metalness: 0.04 });
+    this.sleeve = std(glove, { color: 0x3b4744, roughness: 0.94, metalness: 0.0 }, 0.85);
     this.brass = new THREE.MeshStandardMaterial({ color: 0xd4a442, roughness: 0.25, metalness: 0.94, envMapIntensity: 1.30 });
     this.rubber = new THREE.MeshStandardMaterial({ color: 0x282d31, roughness: 0.92, metalness: 0.02 });
     this.pipe = new THREE.MeshStandardMaterial({ color: 0x6a7378, roughness: 0.55, metalness: 0.7 });
@@ -120,6 +140,60 @@ export class Materials {
     this.lineWhite = new THREE.MeshStandardMaterial({ color: 0x9aa0a2, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.paintRed = new THREE.MeshStandardMaterial({ color: 0x7a1514, roughness: 0.55, metalness: 0.3 });
     this.cable = new THREE.MeshStandardMaterial({ color: 0x101112, roughness: 0.6, metalness: 0.1 });
+  }
+
+  /** Fırçalanmış işleme izleri ve sınırlı kenar aşınması içeren prosedürel silah metali PBR haritaları. */
+  private buildMachinedMetalTextures(aniso: number): {
+    map: THREE.CanvasTexture;
+    normalMap: THREE.CanvasTexture;
+    roughnessMap: THREE.CanvasTexture;
+  } {
+    const S = 256;
+    const mk = () => {
+      const c = document.createElement('canvas');
+      c.width = S; c.height = S;
+      return [c, c.getContext('2d')!] as const;
+    };
+    const [colC, colCtx] = mk();
+    const [norC, norCtx] = mk();
+    const [rouC, rouCtx] = mk();
+    const col = colCtx.createImageData(S, S);
+    const nor = norCtx.createImageData(S, S);
+    const rou = rouCtx.createImageData(S, S);
+
+    for (let y = 0; y < S; y++) {
+      const brushLine = Math.sin(y * 1.9) * 0.5 + Math.sin(y * 5.3 + 1.2) * 0.3;
+      const edgeBand = Math.min(y, S - 1 - y) < 10 ? 1 - Math.min(y, S - 1 - y) / 10 : 0;
+      for (let x = 0; x < S; x++) {
+        const edgeX = Math.min(x, S - 1 - x) < 10 ? 1 - Math.min(x, S - 1 - x) / 10 : 0;
+        const edge = Math.max(edgeBand, edgeX);
+        const h = Math.sin(x * 0.17 + y * 0.05) * Math.cos(x * 0.43 - y * 0.21);
+        const scratch = Math.sin(x * 0.7 + y * 2.1) > 0.965 ? 0.18 : 0;
+        const wear = Math.max(0, edge * 0.32 + scratch);
+
+        const base = Math.min(1, Math.max(0.55, 0.78 + brushLine * 0.045 + h * 0.03 + wear * 0.28));
+        const rVal = Math.min(0.68, Math.max(0.18, 0.36 - wear * 0.16 - brushLine * 0.03 + h * 0.05));
+        const nx = (h * 0.12 + scratch * 0.5) * 0.5 + 0.5;
+        const ny = (brushLine * 0.18) * 0.5 + 0.5;
+
+        const i = (y * S + x) * 4;
+        col.data[i] = base * 255; col.data[i + 1] = base * 255; col.data[i + 2] = base * 255; col.data[i + 3] = 255;
+        nor.data[i] = nx * 255; nor.data[i + 1] = ny * 255; nor.data[i + 2] = 255; nor.data[i + 3] = 255;
+        rou.data[i] = rVal * 255; rou.data[i + 1] = rVal * 255; rou.data[i + 2] = rVal * 255; rou.data[i + 3] = 255;
+      }
+    }
+    colCtx.putImageData(col, 0, 0);
+    norCtx.putImageData(nor, 0, 0);
+    rouCtx.putImageData(rou, 0, 0);
+
+    const prep = (c: HTMLCanvasElement, srgb: boolean) => {
+      const t = new THREE.CanvasTexture(c);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = aniso;
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      return t;
+    };
+    return { map: prep(colC, true), normalMap: prep(norC, false), roughnessMap: prep(rouC, false) };
   }
 
   /** Poly Haven CC0 1K PBR dokularını asenkron olarak yükler; hazır olana dek prosedürel dokular görünür. */

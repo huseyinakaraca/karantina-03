@@ -190,24 +190,24 @@ export class WeaponView {
     }
     g.add(thumb);
 
-    // Cırt cırtlı eldiven bileği + kumaş kıvrımlı kol
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.055, 12), this.mats.glove);
-    cuff.rotation.x = Math.PI / 2 - 0.12;
-    cuff.position.set(side * 0.012, -0.016, 0.072);
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.005, 6, 14), this.mats.rubber);
-    strap.position.set(side * 0.012, -0.016, 0.072);
+    // Cırt cırtlı eldiven bileği + doğal açılı kumaş kıvrımlı kol
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.038, 0.056, 14), this.mats.glove);
+    cuff.rotation.x = Math.PI / 2 - 0.08;
+    cuff.position.set(side * 0.010, -0.014, 0.070);
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.0355, 0.0042, 6, 16), this.mats.rubber);
+    strap.position.set(side * 0.010, -0.014, 0.072);
     g.add(cuff, strap);
 
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.055, 0.28, 12), this.mats.sleeve);
-    sleeve.rotation.x = Math.PI / 2 - 0.16;
-    sleeve.position.set(side * 0.045, -0.048, 0.225);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.052, 0.28, 14), this.mats.sleeve);
+    sleeve.rotation.x = Math.PI / 2 - 0.12;
+    sleeve.position.set(side * 0.042, -0.044, 0.222);
     g.add(sleeve);
 
-    // Kumaş kıvrım halkaları
+    // İnce koyu kumaş kıvrım dikişleri (abartılı beyaz halkalar yerine doğal kat)
     for (let i = 0; i < 3; i++) {
-      const fold = new THREE.Mesh(new THREE.TorusGeometry(0.046 + i * 0.0025, 0.0045, 6, 14), this.mats.gloveSeam);
-      fold.position.set(side * (0.025 + i * 0.012), -0.028 - i * 0.01, 0.12 + i * 0.042);
-      fold.rotation.y = side * 0.14;
+      const fold = new THREE.Mesh(new THREE.TorusGeometry(0.0425 + i * 0.0022, 0.0028, 6, 16), this.mats.gloveSeam);
+      fold.position.set(side * (0.022 + i * 0.011), -0.025 - i * 0.009, 0.115 + i * 0.044);
+      fold.rotation.y = side * 0.12;
       g.add(fold);
     }
 
@@ -382,18 +382,38 @@ export class WeaponView {
     tubeCap.rotation.x = Math.PI / 2; tubeCap.position.set(0, -0.002, -0.555);
     const clamp = new THREE.Mesh(bevelBox(0.036, 0.064, 0.026, 0.004), this.mats.gunSteel);
     clamp.position.set(0, 0.016, -0.50);
-    const heatShield = new THREE.Mesh(bevelBox(0.034, 0.012, 0.36, 0.003), this.mats.gunBlack);
-    heatShield.position.set(0, 0.050, -0.31);
-    group.add(barrel, choke, magTube, tubeCap, clamp, heatShield);
+    // Kavisli delikli soğutma kalkanı + üst Picatinny ray + alıcı pimleri
+    const heatShield = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0195, 0.020, 0.36, 14, 1, true, -Math.PI * 0.55, Math.PI * 1.1),
+      this.mats.gunBlack,
+    );
+    heatShield.rotation.x = Math.PI / 2;
+    heatShield.rotation.z = Math.PI;
+    heatShield.position.set(0, 0.035, -0.32);
+    const topRail = new THREE.Mesh(bevelBox(0.022, 0.006, 0.16, 0.0015), this.mats.gunBlack);
+    topRail.position.set(0, 0.051, -0.02);
+    for (let i = 0; i < 2; i++) {
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, 0.053, 8), this.mats.gunSteel);
+      pin.rotation.z = Math.PI / 2;
+      pin.position.set(0, 0.004, 0.015 - i * 0.048);
+      group.add(pin);
+    }
+    group.add(barrel, choke, magTube, tubeCap, clamp, heatShield, topRail);
 
-    // Ghost-ring arka & kırmızı fiber ön nişangâh (sightY = 0.068 → tam merkez)
-    const rearBase = new THREE.Mesh(bevelBox(0.026, 0.012, 0.034, 0.002), this.mats.gunBlack);
-    rearBase.position.set(0, 0.052, 0.068);
-    const rearRing = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0024, 8, 18), this.mats.gunBlack);
-    rearRing.position.set(0, 0.068, 0.068);
+    // Koruyucu kulaklı Ghost-ring arka & kırmızı fiber ön nişangâh (sightY = 0.068 → tam merkez)
+    const rearBase = new THREE.Mesh(bevelBox(0.028, 0.010, 0.034, 0.002), this.mats.gunAlloy);
+    rearBase.position.set(0, 0.053, 0.066);
+    const rearRing = new THREE.Mesh(new THREE.TorusGeometry(0.0105, 0.0021, 8, 22), this.mats.gunSteel);
+    rearRing.position.set(0, 0.068, 0.066);
+    for (const sx of [-0.0145, 0.0145]) {
+      const ear = new THREE.Mesh(bevelBox(0.0038, 0.022, 0.024, 0.0012), this.mats.gunAlloy);
+      ear.position.set(sx, 0.066, 0.066);
+      ear.rotation.z = sx < 0 ? 0.12 : -0.12;
+      group.add(ear);
+    }
     const frontPost = new THREE.Mesh(bevelBox(0.007, 0.020, 0.016, 0.0015), this.mats.gunBlack);
     frontPost.position.set(0, 0.056, -0.635);
-    const frontBead = new THREE.Mesh(new THREE.SphereGeometry(0.0038, 10, 10), new THREE.MeshBasicMaterial({ color: 0xff4222 }));
+    const frontBead = new THREE.Mesh(new THREE.SphereGeometry(0.0036, 10, 10), new THREE.MeshBasicMaterial({ color: 0xff4222 }));
     frontBead.position.set(0, 0.068, -0.635);
     group.add(rearBase, rearRing, frontPost, frontBead);
 
@@ -404,16 +424,20 @@ export class WeaponView {
     grip.position.set(0, -0.048, 0.095); grip.rotation.x = 0.42;
     group.add(stock, grip);
 
-    // Hareketli tırtıklı ön kabza (pompa)
+    // Hareketli konturlu, tırtıklı ön kabza (pompa) — uç durdurucularla el kavrayışı netleşir
     const pump = new THREE.Group();
     const pumpRestZ = -0.32;
     pump.position.set(0, -0.006, pumpRestZ);
-    const forend = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.026, 0.20, 16), this.mats.gunPolymer);
+    const forend = new THREE.Mesh(new THREE.CylinderGeometry(0.0245, 0.0265, 0.21, 18), this.mats.gunPolymer);
     forend.rotation.x = Math.PI / 2;
-    pump.add(forend);
-    for (let i = 0; i < 8; i++) {
-      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.0262, 0.0026, 6, 16), this.mats.rubber);
-      rib.position.z = -0.084 + i * 0.024;
+    const stopF = new THREE.Mesh(new THREE.CylinderGeometry(0.0285, 0.025, 0.018, 16), this.mats.rubber);
+    stopF.rotation.x = Math.PI / 2; stopF.position.z = -0.102;
+    const stopB = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.029, 0.018, 16), this.mats.rubber);
+    stopB.rotation.x = Math.PI / 2; stopB.position.z = 0.102;
+    pump.add(forend, stopF, stopB);
+    for (let i = 0; i < 9; i++) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.0258, 0.0022, 6, 18), this.mats.rubber);
+      rib.position.z = -0.084 + i * 0.021;
       pump.add(rib);
     }
     group.add(pump);
@@ -430,10 +454,12 @@ export class WeaponView {
 
     const rightHand = this.buildGlovedHand(1, 'pistolRight');
     rightHand.position.set(0.032, -0.056, 0.125);
+    rightHand.rotation.set(0.04, -0.06, 0.05);
     const leftHand = this.buildGlovedHand(-1, 'forend');
-    const leftRest = new THREE.Vector3(-0.006, -0.046, -0.315);
-    const leftRestRot = new THREE.Euler(0, 0, 0);
+    const leftRest = new THREE.Vector3(-0.008, -0.040, -0.312);
+    const leftRestRot = new THREE.Euler(0.08, 0.12, -0.16);
     leftHand.position.copy(leftRest);
+    leftHand.rotation.copy(leftRestRot);
     group.add(rightHand, leftHand);
 
     return {
@@ -814,6 +840,8 @@ export class WeaponView {
       const pull = Math.sin(this.pumpAnim * Math.PI) * 0.095;
       r.pump.position.z = r.pumpRestZ + pull;
       r.leftHand.position.z = r.leftRest.z + pull;
+      r.leftHand.position.y = r.leftRest.y - pull * 0.04;
+      r.leftHand.rotation.x = r.leftRestRot.x - pull * 1.1;
     }
 
     if (r.slide) {

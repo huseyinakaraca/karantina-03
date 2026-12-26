@@ -9,7 +9,9 @@ import { RecoilSystem } from '../weapons/Recoil';
 import { Level, LevelEvents } from '../world/Level';
 import { TestArena } from '../world/TestArena';
 import { HUD, ScreenMode } from '../ui/HUD';
-import { loadSettings, saveSettings, Settings } from '../save/Save';
+import {
+  CheckpointId, CheckpointSave, loadCheckpoint, loadSettings, saveCheckpoint, saveSettings, Settings,
+} from '../save/Save';
 import { Infected, WorldCtx } from '../enemies/Infected';
 import { isInfectedGlbLoaded, preloadInfectedModel, setLegacyDoctorMode } from '../enemies/InfectedModelLoader';
 
@@ -83,12 +85,14 @@ export class Game {
 
     this.hud = new HUD(uiRoot, this.settings, {
       onStart: () => this.startGame(false),
+      onContinue: () => this.continueFromCheckpoint(),
       onStartArena: () => this.startGame(true),
       onResume: () => this.resumeGame(),
       onRestart: () => this.restartGame(),
       onMenu: () => this.goToMenu(),
       onSettingsChange: (s) => this.applySettings(s),
     });
+    this.syncCheckpointButtons();
 
     const qs = new URLSearchParams(window.location.search);
     const arenaParam = qs.get('arena');
@@ -151,13 +155,61 @@ export class Game {
         this.hud.toast(`+${amount} sağlık yenilendi`, 2.0);
         return true;
       },
+      onArmorPickup: (amount) => {
+        if (!this.player.addArmor(amount)) {
+          this.hud.toast('Zırhın zaten tam.', 1.8);
+          return false;
+        }
+        this.audio.pickup();
+        this.hud.toast(`+${amount} zırh kuşanıldı`, 2.0);
+        return true;
+      },
+      onWeaponPickup: (id) => {
+        const idx = this.weapons.unlock(id);
+        this.audio.pickup();
+        if (idx >= 0) {
+          this.weapons.select(idx);
+          const name = this.weapons.weapons[idx].spec.name;
+          this.hud.toast(`Yeni silah bulundu: ${name} (${idx + 1})`, 3.2);
+        }
+      },
       onDoorMove: (pos, open) => this.audio.door(pos, open),
       onBoomboxUse: (pos) => {
         this.audio.evacuationAnnouncement(pos);
         this.hud.toast(
-          'TAHLİYE ANONSU — SEKTÖR-7: Biyolojik sızıntı doğrulandı. Tüm personel Depo Çıkışı üzerinden tahliye noktasına ilerlesin.',
+          'TAHLİYE ANONSU — SEKTÖR-7: Biyolojik sızıntı doğrulandı. Tüm personel Depo ve Araştırma Kanadı üzerinden tahliye rampasına ilerlesin.',
           5.0,
         );
+      },
+      onResearchLogRead: () => {
+        this.audio.beep(true);
+        this.hud.toast(
+          'KAYIT 07-B: Krio-kapsül 04 soğutma arızası sonrası biyolojik etken havalandırmaya karıştı. Dr. Arslan acil karantinayı başlattı.',
+          6.0,
+        );
+      },
+      onElevatorCalled: () => {
+        this.audio.alarm({ x: 1.8, y: 2.5, z: -37.5 });
+        this.objective = 'Çığlıkçıyı aş, batı bakım katından tahliye alanına ulaş';
+        this.hud.toast('Tahliye çağrıldı! Batı bakım kapısı açıldı — çığlıkçı yaklaşıyor!', 4.5);
+      },
+      onShortcutOpened: () => {
+        this.audio.beep(true);
+        this.hud.toast('Güvenlik noktasına dönen bakım kestirmesi açıldı.', 3.2);
+      },
+      onEvacDoorOpened: (route) => {
+        if (route === 'loud') {
+          this.audio.alarm({ x: 0, y: 3.0, z: -48.0 });
+          this.objective = 'Yükleme kapısından yağmurlu tahliye rampasına çık!';
+          this.hud.toast('YÜKLEME KAPISI AÇILDI! Alarm düşmanları uyardı — hızla çık!', 4.2);
+        } else {
+          this.audio.beep(true);
+          this.objective = 'Sessiz bakım yolundan yağmurlu tahliye rampasına çık';
+          this.hud.toast('Bakım geçidi sessizce açıldı — alarm tetiklenmedi.', 3.6);
+        }
+      },
+      onCheckpointReached: (cpId) => {
+        this.saveCurrentCheckpoint(cpId);
       },
     };
 
@@ -183,7 +235,8 @@ export class Game {
     }
 
     this.level.attachGlbToAll();
-    this.weapons.reset();
+    // Ana senaryoda yalnızca tabanca açık başlar; test alanında 4 silah doğrudan erişilebilir
+    this.weapons.reset(this.isArena);
     this.recoil.reset();
     this.forceAds = false;
     this.weaponView = new WeaponView(this.mats, this.level.scene);
@@ -229,11 +282,125 @@ export class Game {
     this.renderer.setSize(w, h);
   }
 
+  private syncCheckpointButtons(): void {
+    const cp = loadCheckpoint();
+    const label = cp?.checkpointId === 'research_exit' ? 'Araştırma Çıkışı' : cp ? 'Depo Girişi' : undefined;
+    this.hud.setHasCheckpoint(Boolean(cp), label);
+  }
+
+  private saveCurrentCheckpoint(checkpointId: CheckpointId): void {
+    if (this.isArena || !(this.level instanceof Level)) return;
+    if (checkpointId === 'warehouse_entry') {
+      this.objective = 'Depodan geçerek Araştırma Kanadına ulaş';
+    } else if (checkpointId === 'research_exit') {
+      this.objective = 'Tahliye alanına ulaş ve çıkış rotasını seç';
+    }
+    const cp: CheckpointSave = {
+      version: 1,
+      checkpointId,
+      savedAt: Date.now(),
+      elapsed: this.elapsed,
+      kills: this.kills,
+      objective: this.objective,
+      player: {
+        x: this.player.x,
+        z: this.player.z,
+        yaw: this.player.yaw,
+        hp: this.player.hp,
+        armor: this.player.armor,
+        stamina: this.player.stamina,
+        flashlightOn: this.player.flashlightOn,
+      },
+      weapons: {
+        activeIndex: this.weapons.activeIndex,
+        slots: this.weapons.weapons.map((w, i) => ({
+          unlocked: this.weapons.isUnlocked(i),
+          mag: w.mag,
+          reserve: w.reserve,
+        })),
+      },
+      world: this.level.getWorldState(),
+      enemies: this.level.infected.map((inf) => ({
+        id: inf.id,
+        hp: inf.hp,
+        x: inf.body.x,
+        z: inf.body.z,
+        yaw: inf.yaw,
+        state: inf.state,
+      })),
+    };
+    saveCheckpoint(cp);
+    this.syncCheckpointButtons();
+    this.hud.toast(
+      checkpointId === 'warehouse_entry' ? 'Otomatik Kayıt: Depo Girişi' : 'Otomatik Kayıt: Araştırma Kanadı Çıkışı',
+      2.6,
+    );
+  }
+
+  continueFromCheckpoint(): boolean {
+    const cp = loadCheckpoint();
+    if (!cp) return false;
+    this.audio.init();
+    this.audio.startAmbient();
+    this.audio.resume();
+    this.buildWorld(false);
+    if (this.level instanceof Level) {
+      this.level.applyWorldState(cp.world);
+      // Düşman durumlarını geri yükle
+      for (const es of cp.enemies) {
+        const inf = this.level.infected.find((e) => e.id === es.id);
+        if (!inf) continue;
+        inf.body.x = es.x;
+        inf.body.z = es.z;
+        inf.yaw = es.yaw;
+        inf.hp = es.hp;
+        if (es.hp <= 0 || es.state === 'dead') {
+          inf.hp = 0;
+          inf.state = 'dead';
+        } else {
+          inf.state = es.state as typeof inf.state;
+        }
+        inf.root.position.set(es.x, 0, es.z);
+        inf.root.rotation.y = es.yaw;
+      }
+    }
+    this.player.reset(cp.player.x, cp.player.z, cp.player.yaw, this.settings.fov);
+    this.player.hp = cp.player.hp;
+    this.player.armor = cp.player.armor;
+    this.player.stamina = cp.player.stamina;
+    this.player.flashlightOn = cp.player.flashlightOn;
+
+    cp.weapons.slots.forEach((s, i) => {
+      if (this.weapons.weapons[i]) {
+        this.weapons.unlocked[i] = i === 0 ? true : s.unlocked;
+        this.weapons.weapons[i].mag = s.mag;
+        this.weapons.weapons[i].reserve = s.reserve;
+      }
+    });
+    const activeIdx = this.weapons.isUnlocked(cp.weapons.activeIndex) ? cp.weapons.activeIndex : 0;
+    this.weapons.activeIndex = activeIdx;
+    this.weapons.pendingIndex = -1;
+    this.weapons.switchPhase = 'idle';
+    this.weaponView.setActive(this.weapons.active.spec.id);
+
+    this.elapsed = cp.elapsed;
+    this.kills = cp.kills;
+    this.objective = cp.objective;
+
+    this.input.clearAll();
+    this.mode = 'playing';
+    this.lockWanted = true;
+    this.hud.setMode('playing');
+    this.input.lock();
+    this.hud.toast('Son kayıt yüklendi.', 2.2);
+    return true;
+  }
+
   startGame(arena = false): void {
     this.audio.init();
     this.audio.startAmbient();
     this.audio.resume();
-    if (arena !== this.isArena) this.buildWorld(arena);
+    this.buildWorld(arena);
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
@@ -387,6 +554,7 @@ export class Game {
       onScreamBlast: (pos, radius) => {
         this.audio.screamBlast(pos);
         this.hud.toast('Çığlık! Yakındaki enfekteler sese yöneliyor!', 2.6);
+        if (this.level instanceof Level) this.level.wakeLabReinforcements();
         for (const inf of this.level.infected) {
           if (inf.alive && Math.hypot(inf.body.x - pos.x, inf.body.z - pos.z) <= radius) {
             inf.wake(0);
@@ -487,6 +655,10 @@ export class Game {
     const ctx = this.makeWorldCtx();
     for (const inf of this.level.infected) inf.update(dt, ctx, this.level.infected);
 
+    if (this.player.alive && this.level instanceof Level) {
+      this.level.checkAutoSaveZones(this.player.x, this.player.z);
+    }
+
     const fwd = this.player.getForward();
     this.audio.setListener({ x: this.player.x, y: this.player.eyeY, z: this.player.z }, fwd);
     this.audio.tick(dt, { x: this.player.x, y: this.player.eyeY, z: this.player.z }, this.player.hp / this.player.maxHp);
@@ -495,6 +667,7 @@ export class Game {
       this.mode = 'victory';
       this.lockWanted = false;
       this.input.unlock();
+      if (this.level instanceof Level) this.hud.setVictoryRoute(this.level.evacRoute);
       if (this.settings.bestTime === null || this.elapsed < this.settings.bestTime) {
         this.settings.bestTime = this.elapsed;
         saveSettings(this.settings);
@@ -537,7 +710,7 @@ export class Game {
       this.level.infected.forEach((inf) => inf.update(dt, this.makeWorldCtx(), this.level.infected));
     } else if (this.mode === 'playing') {
       this.weaponView.root.visible = true;
-      this.flashlight.intensity = this.player.flashlightOn ? (this.isArena ? 8.0 : 15.0) : 0;
+      this.flashlight.intensity = this.player.flashlightOn ? (this.isArena ? 6.2 : 11.2) : 0;
       const lookDelta = this.player.applyLook(this.input.dx, this.input.dy, this.settings.sensitivity);
       this.recoil.onPlayerLook(lookDelta.dYaw, lookDelta.dPitch);
 
@@ -572,10 +745,13 @@ export class Game {
       this.hud.update(dt, {
         hp: this.player.hp,
         maxHp: this.player.maxHp,
+        armor: this.player.armor,
+        maxArmor: this.player.maxArmor,
         stamina: this.player.stamina,
         exhausted: this.player.exhausted,
         weaponName: active.spec.name,
         activeSlot: this.weapons.activeIndex,
+        unlockedSlots: [...this.weapons.unlocked],
         mag: active.mag,
         reserve: active.reserve,
         reloading: active.reloading,
@@ -614,12 +790,17 @@ export class Game {
             yaw: Number(this.player.yaw.toFixed(3)),
             pitch: Number(this.player.pitch.toFixed(3)),
             hp: this.player.hp,
+            armor: this.player.armor,
             stamina: Number(this.player.stamina.toFixed(1)),
             exhausted: this.player.exhausted,
             crouching: this.player.crouching,
             flashlightOn: this.player.flashlightOn,
           },
           activeWeapon: w.spec.id,
+          unlockedWeapons: [...this.weapons.unlocked],
+          evacRoute: this.level instanceof Level ? this.level.evacRoute : null,
+          hasCheckpoint: Boolean(loadCheckpoint()),
+          checkpointId: loadCheckpoint()?.checkpointId ?? null,
           ammo: { mag: w.mag, reserve: w.reserve, reloading: w.reloading },
           weapons: this.weapons.weapons.map((wp) => ({
             id: wp.spec.id,
@@ -674,6 +855,7 @@ export class Game {
       setAds: (on: boolean) => { this.forceAds = on; },
       setFlashlight: (on: boolean) => { this.player.flashlightOn = on; },
       wakeEnemy: (idx: number) => { this.level.infected[idx]?.wake(0); },
+      continueCheckpoint: () => this.continueFromCheckpoint(),
       getRecoil: () => ({
         weaponKick: Number(this.recoil.weaponKick.toFixed(4)),
         weaponPitch: Number(this.recoil.weaponPitch.toFixed(4)),

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { upgradeDoctorModel } from './DoctorUpgrader';
+import { upgradeInfectedModel } from './DoctorUpgrader';
 
 export type InfectedType = 'slow' | 'fast' | 'heavy' | 'screamer';
 
@@ -25,8 +25,12 @@ export interface InfectedGlbInstance {
     rightArm: THREE.Object3D | null;
     leftFore: THREE.Object3D | null;
     rightFore: THREE.Object3D | null;
+    jaw: THREE.Object3D | null;
   };
   restQuats: Record<string, THREE.Quaternion>;
+  restScales: Record<string, THREE.Vector3>;
+  jawMorphMesh: THREE.Mesh | null;
+  jawPivot: THREE.Group | null;
   materials: THREE.MeshStandardMaterial[];
   screamLight: THREE.PointLight | null;
   baseScale: THREE.Vector3;
@@ -58,7 +62,7 @@ const ARCHETYPE_VISUALS: Record<InfectedType, ArchetypeVisual> = {
     tint: 0x9ea398,
     rough: 0.80,
     scale: [0.94, 0.96, 0.94],
-    baseTiltX: 0.14,
+    baseTiltX: 0.04,
     baseTiltZ: -0.02,
   },
   heavy: {
@@ -157,9 +161,14 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
   model.position.y = entry.normOffsetY * vis.scale[1];
 
   let materials: THREE.MeshStandardMaterial[] = [];
-  if (type === 'slow' && !legacyDoctorMode) {
-    // Yavaş enfekte doktor: yumuşak kıvrımlı normaller + UV + özgün PBR cilt/önlük/kart dokuları
-    materials = upgradeDoctorModel(model);
+  let jawMorphMesh: THREE.Mesh | null = null;
+  let jawPivot: THREE.Group | null = null;
+  if (!(type === 'slow' && legacyDoctorMode)) {
+    // Tüm 4 enfekte türü Doktor V2 kalitesine yükseltilir (yumuşak normaller, UV, PBR, çene morph/menteşe)
+    const up = upgradeInfectedModel(model, type);
+    materials = up.materials;
+    jawMorphMesh = up.jawMorphMesh;
+    jawPivot = up.jawPivot ?? null;
   } else {
     model.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
@@ -209,11 +218,16 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
     rightArm: findBone(['RightArm', 'upperArmR']),
     leftFore: findBone(['LeftForeArm', 'foreArmL']),
     rightFore: findBone(['RightForeArm', 'foreArmR']),
+    jaw: findBone(['Face_Jaw', 'Jaw', 'jaw']),
   };
 
   const restQuats: Record<string, THREE.Quaternion> = {};
+  const restScales: Record<string, THREE.Vector3> = {};
   for (const [k, b] of Object.entries(bones)) {
-    if (b) restQuats[k] = b.quaternion.clone();
+    if (b) {
+      restQuats[k] = b.quaternion.clone();
+      restScales[k] = b.scale.clone();
+    }
   }
 
   const mixer = new THREE.AnimationMixer(model);
@@ -246,6 +260,9 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
     actions: { idle, walk, run },
     bones,
     restQuats,
+    restScales,
+    jawMorphMesh,
+    jawPivot,
     materials,
     screamLight,
     baseScale: model.scale.clone(),

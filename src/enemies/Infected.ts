@@ -179,6 +179,8 @@ export class Infected {
   private prevZ: number;
   wakeDelay = 0;
   lastActualSpeed = 0;
+  private prevActualSpeed = 0;
+  private stopLunge = 0;
 
   constructor(
     readonly id: number,
@@ -465,7 +467,13 @@ export class Infected {
 
     const movedX = b.x - stepStartX;
     const movedZ = b.z - stepStartZ;
+    this.prevActualSpeed = this.lastActualSpeed;
     this.lastActualSpeed = dt > 1e-5 ? Math.hypot(movedX, movedZ) / dt : 0;
+    // Hızlı enfekte ani duruşta ağırlığını öne taşır
+    if (this.type === 'fast' && this.prevActualSpeed > 1.6 && this.lastActualSpeed < 0.7) {
+      this.stopLunge = 1.0;
+    }
+    if (this.stopLunge > 0) this.stopLunge = Math.max(0, this.stopLunge - dt * 3.0);
 
     if (wantsMove) {
       if (Math.hypot(b.x - this.prevX, b.z - this.prevZ) < 0.18 * dt) this.stuckT += dt;
@@ -565,50 +573,137 @@ export class Infected {
       }
     }
 
-    // Klibin anahtarlamadığı kemiklerde birikme olmaması için mixer'dan önce rest quaternion'a dön
-    if (this.type === 'slow') {
-      for (const [k, q] of Object.entries(g.restQuats)) {
-        const b = g.bones[k as keyof typeof g.bones];
-        if (b) b.quaternion.copy(q);
+    // Klibin anahtarlamadığı kemiklerde birikme olmaması için mixer'dan önce rest quaternion/scale'e dön
+    for (const [k, q] of Object.entries(g.restQuats)) {
+      const b = g.bones[k as keyof typeof g.bones];
+      if (b) {
+        b.quaternion.copy(q);
+        const rs = g.restScales[k];
+        if (rs) b.scale.copy(rs);
       }
     }
 
     g.mixer.update(dt);
 
-    // Yavaş enfekte doktor için güvenli quaternion katmanı (birikmesiz):
-    // baş öne düşmüş, asimetrik omuzlar, yeni enfekte idle sallanması
-    if (this.type === 'slow' && this.alive) {
+    // Tüm türler için ortak, birikmesiz quaternion/ölçek/morph animasyon katmanı
+    const tmpQ = new THREE.Quaternion();
+    const tmpE = new THREE.Euler();
+    const mulQ = (bone: THREE.Object3D | null, ex: number, ey: number, ez: number) => {
+      if (!bone) return;
+      tmpQ.setFromEuler(tmpE.set(ex, ey, ez, 'XYZ'));
+      bone.quaternion.multiply(tmpQ);
+    };
+
+    let extraLiftY = 0;
+    let extraTiltX = 0;
+    let extraTiltZ = 0;
+
+    if (this.alive) {
       const sway = Math.sin(time * 1.35 + this.id) * 0.055;
       const breath = Math.sin(time * 2.1 + this.id * 1.7) * 0.035;
       const twitch = Math.sin(time * 3.7 + this.id * 2) > 0.92 ? 0.065 : 0;
-      const tmpQ = new THREE.Quaternion();
-      const tmpE = new THREE.Euler();
-      const mulQ = (bone: THREE.Object3D | null, ex: number, ey: number, ez: number) => {
-        if (!bone) return;
-        tmpQ.setFromEuler(tmpE.set(ex, ey, ez, 'XYZ'));
-        bone.quaternion.multiply(tmpQ);
-      };
-      // Kambur gövde + baş öne düşmüş ve hafif yana eğik (yüz ve açık çene 1m'de okunaklı kalır)
-      mulQ(g.bones.spine, 0.10 + breath * 0.45, 0, 0.05 + sway * 0.35);
-      mulQ(g.bones.neck, 0.10 + breath * 0.35, 0, 0.06);
-      mulQ(g.bones.head, 0.13 + breath * 0.45, 0.06 + twitch, 0.13 + sway * 0.4);
-      // Asimetrik omuzlar (sol omuz düşük/öne düşmüş, sağ omuz hafif kalkık/kasılmış)
-      mulQ(g.bones.leftShoulder, 0.10, 0, -0.18);
-      mulQ(g.bones.rightShoulder, -0.06, 0, 0.14);
-      // Idle'da cansız, öne sarkık ve ağır sallanan enfekte kollar (-X öne çeker)
-      if (!moving) {
-        mulQ(g.bones.leftArm, -0.28 + sway * 0.5, 0.08, -0.10);
-        mulQ(g.bones.rightArm, -0.14 - sway * 0.4, -0.06, 0.08);
-        mulQ(g.bones.leftFore, -0.22 + breath * 0.35, 0, 0);
-        mulQ(g.bones.rightFore, -0.14 - breath * 0.25, 0, 0);
+
+      if (this.type === 'slow') {
+        // Doktor V2: kambur gövde, öne düşmüş baş, asimetrik omuzlar, sarkık idle kollar
+        mulQ(g.bones.spine, 0.10 + breath * 0.45, 0, 0.05 + sway * 0.35);
+        mulQ(g.bones.neck, 0.10 + breath * 0.35, 0, 0.06);
+        mulQ(g.bones.head, 0.13 + breath * 0.45, 0.06 + twitch, 0.13 + sway * 0.4);
+        mulQ(g.bones.leftShoulder, 0.10, 0, -0.18);
+        mulQ(g.bones.rightShoulder, -0.06, 0, 0.14);
+        if (!moving) {
+          mulQ(g.bones.leftArm, -0.28 + sway * 0.5, 0.08, -0.10);
+          mulQ(g.bones.rightArm, -0.14 - sway * 0.4, -0.06, 0.08);
+          mulQ(g.bones.leftFore, -0.22 + breath * 0.35, 0, 0);
+          mulQ(g.bones.rightFore, -0.14 - breath * 0.25, 0, 0);
+        }
+      } else if (this.type === 'fast') {
+        // Hızlı: baş öne uzanır (yüz okunur), koşarken gövde alçalır, ani duruşta ağırlık öne taşınır
+        const runFactor = moving ? Math.min(1, this.lastActualSpeed / Math.max(0.5, this.spec.speed)) : 0;
+        const lunge = this.stopLunge;
+        mulQ(g.bones.spine, 0.05 + runFactor * 0.16 + lunge * 0.20, 0, sway * 0.35);
+        mulQ(g.bones.neck, 0.06 + runFactor * 0.08 + lunge * 0.08, 0, 0.04);
+        mulQ(g.bones.head, -0.18 - runFactor * 0.12 + twitch, 0.04, 0.08 + sway * 0.25);
+        mulQ(g.bones.leftShoulder, 0.10, 0, -0.10);
+        mulQ(g.bones.rightShoulder, 0.10, 0, 0.10);
+        if (!moving) {
+          mulQ(g.bones.leftArm, -0.24 + sway * 0.5 + lunge * 0.20, 0.06, -0.08);
+          mulQ(g.bones.rightArm, -0.20 - sway * 0.45 + lunge * 0.20, -0.06, 0.08);
+        }
+        extraLiftY = -0.10 * runFactor - 0.04 * lunge;
+        extraTiltX = 0.07 * runFactor + 0.14 * lunge;
+      } else if (this.type === 'heavy') {
+        // Dayanıklı: ağır adımlar, geniş kambur omuzlar ve belirgin adım salınımı
+        const stride = moving ? Math.sin(this.walkPhase) : 0;
+        const stomp = moving ? Math.abs(Math.sin(this.walkPhase)) : 0;
+        mulQ(g.bones.spine, 0.09 + breath * 0.4, stride * 0.05, stride * 0.06 + 0.02);
+        mulQ(g.bones.neck, 0.10, 0, 0.03);
+        mulQ(g.bones.head, 0.11 + breath * 0.35, -stride * 0.04 + twitch * 0.5, 0.06);
+        mulQ(g.bones.leftShoulder, 0.08, 0, -0.12 + stride * 0.06);
+        mulQ(g.bones.rightShoulder, 0.08, 0, 0.12 + stride * 0.06);
+        if (!moving) {
+          mulQ(g.bones.leftArm, -0.18 + sway * 0.3, 0.04, -0.14);
+          mulQ(g.bones.rightArm, -0.16 - sway * 0.3, -0.04, 0.14);
+        }
+        extraLiftY = -0.045 * stomp;
+        extraTiltZ = stride * 0.055;
+      } else if (this.type === 'screamer') {
+        // Çığlıkçı: çığlık öncesinde göğüs genişler, baş geriye çekilir ve çene 3B olarak açılır
+        let screamP = 0;
+        if (this.state === 'screamPrep') {
+          screamP = Math.min(1, this.stateT / Math.max(0.01, this.spec.screamPrepDur));
+        } else if (this.state === 'scream') {
+          screamP = 1;
+        }
+        const jitter = screamP > 0 ? Math.sin(time * 36) * 0.04 * screamP : 0;
+
+        if (screamP > 0) {
+          // Göğüs şişmesi (karanlıkta siluette de okunur)
+          const chestBone = g.bones.chest ?? g.bones.spine;
+          if (chestBone) {
+            const rs = g.restScales[g.bones.chest ? 'chest' : 'spine'] ?? new THREE.Vector3(1, 1, 1);
+            chestBone.scale.set(
+              rs.x * (1 + 0.18 * screamP),
+              rs.y * (1 + 0.06 * screamP),
+              rs.z * (1 + 0.26 * screamP),
+            );
+          }
+          // Baş belirgin biçimde geriye çekilir, omuzlar açılır
+          mulQ(g.bones.spine, -0.16 * screamP, 0, jitter);
+          mulQ(g.bones.neck, -0.24 * screamP, 0, jitter * 0.7);
+          mulQ(g.bones.head, -0.34 * screamP, jitter, 0);
+          mulQ(g.bones.leftShoulder, -0.14 * screamP, 0, -0.22 * screamP);
+          mulQ(g.bones.rightShoulder, -0.14 * screamP, 0, 0.22 * screamP);
+          mulQ(g.bones.leftArm, -0.28 * screamP, 0, -0.24 * screamP);
+          mulQ(g.bones.rightArm, -0.28 * screamP, 0, 0.24 * screamP);
+        } else {
+          // Huzursuz, titrek enfekte idle duruşu
+          mulQ(g.bones.spine, 0.08 + breath * 0.45, 0, sway * 0.4);
+          mulQ(g.bones.neck, 0.08, 0, -0.06);
+          mulQ(g.bones.head, 0.10 + breath * 0.4, twitch * 1.4, -0.12 + sway * 0.5);
+          if (!moving) {
+            mulQ(g.bones.leftArm, -0.24 + sway * 0.5, 0.06, -0.08);
+            mulQ(g.bones.rightArm, -0.20 - sway * 0.5, -0.06, 0.08);
+          }
+        }
+
+        // Menteşeli 3B alt çene açılımı (idle: hafif aralık → screamPrep/scream: geniş açık)
+        if (g.jawPivot) {
+          g.jawPivot.rotation.x = 0.10 + 0.58 * screamP;
+        }
+        if (g.jawMorphMesh?.morphTargetInfluences) {
+          g.jawMorphMesh.morphTargetInfluences[0] = 0.14 + 0.86 * screamP;
+        }
       }
+    } else {
+      if (g.jawPivot) g.jawPivot.rotation.x = 0.22;
+      if (g.jawMorphMesh?.morphTargetInfluences) g.jawMorphMesh.morphTargetInfluences[0] = 0.2;
     }
 
     // Gimbal-lock ve iskelet katlanmasını önlemek için tür duruşu + hareket eğilme katmanı
     const fl = this.flinch;
-    let tiltX = g.baseTiltX;
-    let tiltZ = g.baseTiltZ;
-    let liftY = 0;
+    let tiltX = g.baseTiltX + extraTiltX;
+    let tiltZ = g.baseTiltZ + extraTiltZ;
+    let liftY = extraLiftY;
     let scaleY = 1;
 
     if (this.state === 'screamPrep') {

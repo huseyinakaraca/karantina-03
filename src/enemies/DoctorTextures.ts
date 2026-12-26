@@ -290,6 +290,279 @@ export function getDoctorPbrMaps(): DoctorPbrMaps {
   return cachedMaps;
 }
 
+export interface PbrTriple {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+}
+
+export interface ArchetypePbrMaps {
+  fastSkin: PbrTriple;
+  heavySkin: PbrTriple;
+  screamerSkin: PbrTriple;
+  dustyWorkwear: PbrTriple;
+  hardHat: PbrTriple;
+  scrubCap: PbrTriple;
+}
+
+let cachedArchMaps: ArchetypePbrMaps | null = null;
+
+/** Doktor V2 cilt üreticisini parametrelerle yeniden kullanarak hızlı/dayanıklı/çığlıkçı cilt dokusu üretir. */
+function buildInfectedSkin(opts: {
+  seedOffset: number;
+  baseRgb: [number, number, number];
+  eyeV: number;
+  eyeUOff: number;
+  mouthV: number;
+  mouthScaleY: number;
+  lesionBoost: number;
+  bloodBoost: number;
+}): PbrTriple {
+  const S = 512;
+  const [c, ctx] = makeCanvas(S, S);
+  const [rc, rctx] = makeCanvas(S, S);
+  const col = new Uint8ClampedArray(S * S * 4);
+  const rou = new Uint8ClampedArray(S * S * 4);
+  const hgt = new Float32Array(S * S);
+  const sd = opts.seedOffset;
+
+  for (let y = 0; y < S; y++) {
+    const v = y / S;
+    for (let x = 0; x < S; x++) {
+      const u = x / S;
+      const pore = fbm(u, v, 3, 64, 17 + sd);
+      const mottle = fbm(u, v, 5, 9, 31 + sd);
+      const blotch = fbm(u, v, 4, 6, 89 + sd);
+      const veinN = fbm(u, v, 4, 16, 53 + sd);
+      const vein = veinN > 0.64 && veinN < 0.72 ? (1 - Math.abs(veinN - 0.68) / 0.04) : 0;
+
+      let r = opts.baseRgb[0] + (mottle - 0.5) * 0.22 + (pore - 0.5) * 0.06;
+      let g = opts.baseRgb[1] + (mottle - 0.5) * 0.20 + (pore - 0.5) * 0.06;
+      let b = opts.baseRgb[2] + (mottle - 0.5) * 0.18 + (pore - 0.5) * 0.06;
+      let rough = 0.90 + (mottle - 0.5) * 0.08;
+      let h = pore * 0.26 + mottle * 0.22 + vein * 0.22;
+
+      // Enfeksiyon lekeleri, morluklar ve alın kırışıklıkları
+      const bruise = Math.max(0, blotch - 0.48) * 2.1 * opts.lesionBoost;
+      r -= bruise * 0.18; g -= bruise * 0.22; b -= bruise * 0.12;
+      if (v > 0.16 && v < 0.36 && Math.abs(u - 0.5) < 0.18) {
+        const wrinkle = Math.sin(v * 110 + mottle * 2.4) * 0.5 + 0.5;
+        r -= wrinkle * 0.07; g -= wrinkle * 0.07; b -= wrinkle * 0.06;
+        h -= wrinkle * 0.08;
+      }
+      r -= vein * 0.25 * opts.lesionBoost;
+      g -= vein * 0.17 * opts.lesionBoost;
+      b -= vein * 0.12 * opts.lesionBoost;
+
+      // Koyu morumsu göz çukurları + donuk cansız gözler
+      const eyeL = Math.hypot((u - (0.5 - opts.eyeUOff)) * 1.4, (v - opts.eyeV) * 1.95);
+      const eyeR = Math.hypot((u - (0.5 + opts.eyeUOff)) * 1.4, (v - opts.eyeV) * 1.95);
+      const minEye = Math.min(eyeL, eyeR);
+      const socket = Math.max(0, 1 - minEye / 0.13);
+      r = r * (1 - socket * 0.78) + 0.11 * socket;
+      g = g * (1 - socket * 0.80) + 0.08 * socket;
+      b = b * (1 - socket * 0.68) + 0.14 * socket;
+      h -= socket * 0.36;
+
+      if (minEye < 0.036) {
+        const sclera = Math.min(1, (0.036 - minEye) / 0.014);
+        r = r * (1 - sclera) + 0.74 * sclera;
+        g = g * (1 - sclera) + 0.74 * sclera;
+        b = b * (1 - sclera) + 0.64 * sclera;
+        rough = 0.52;
+        if (minEye < 0.016) {
+          const pupil = 1 - minEye / 0.016;
+          r = r * (1 - pupil * 0.58) + 0.22 * pupil * 0.58;
+          g = g * (1 - pupil * 0.58) + 0.24 * pupil * 0.58;
+          b = b * (1 - pupil * 0.58) + 0.21 * pupil * 0.58;
+        }
+      }
+
+      // Yanak çöküntüsü
+      const cheekL = Math.hypot((u - 0.39) * 1.55, (v - (opts.eyeV + 0.14)) * 1.8);
+      const cheekR = Math.hypot((u - 0.61) * 1.55, (v - (opts.eyeV + 0.14)) * 1.8);
+      const hollow = Math.max(0, 1 - Math.min(cheekL, cheekR) / 0.115);
+      r -= hollow * 0.15; g -= hollow * 0.15; b -= hollow * 0.12;
+      h -= hollow * 0.15;
+
+      // Karanlık yarı açık ağız boşluğu + çene/dudak kanı
+      const mouthGap = Math.hypot((u - 0.5) * 2.0, (v - opts.mouthV) * opts.mouthScaleY);
+      if (mouthGap < 0.086) {
+        const mg = Math.min(1, (0.086 - mouthGap) / 0.035);
+        r = r * (1 - mg) + 0.05 * mg;
+        g = g * (1 - mg) + 0.015 * mg;
+        b = b * (1 - mg) + 0.018 * mg;
+        h -= mg * 0.45;
+        if (v > opts.mouthV - 0.022 && v < opts.mouthV - 0.008 && Math.abs(u - 0.5) < 0.029) {
+          r = 0.62; g = 0.58; b = 0.48;
+        }
+      }
+      const chinBlood = Math.max(0, (1 - Math.hypot((u - 0.5) * 1.55, (v - (opts.mouthV + 0.07)) * 1.4) / 0.18) * (mottle * 1.65 - 0.15)) * opts.bloodBoost;
+      if (chinBlood > 0.05) {
+        const bm = Math.min(1, chinBlood * 1.45);
+        r = r * (1 - bm) + 0.32 * bm;
+        g = g * (1 - bm) + 0.045 * bm;
+        b = b * (1 - bm) + 0.045 * bm;
+        rough = rough * (1 - bm) + 0.36 * bm;
+      }
+
+      const i = (y * S + x) * 4;
+      col[i] = clamp(r) * 255; col[i + 1] = clamp(g) * 255; col[i + 2] = clamp(b) * 255; col[i + 3] = 255;
+      const rv = clamp(rough) * 255;
+      rou[i] = rv; rou[i + 1] = rv; rou[i + 2] = rv; rou[i + 3] = 255;
+      hgt[y * S + x] = h;
+    }
+  }
+  ctx.putImageData(new ImageData(col as unknown as Uint8ClampedArray<ArrayBuffer>, S, S), 0, 0);
+  rctx.putImageData(new ImageData(rou as unknown as Uint8ClampedArray<ArrayBuffer>, S, S), 0, 0);
+  return {
+    map: toTex(c, true),
+    normalMap: heightToNormal(hgt, S, S, 1.4),
+    roughnessMap: toTex(rc, false),
+  };
+}
+
+/** Hızlı, dayanıklı ve çığlıkçı enfekteler için ortak PBR dokuları (önbellekli). */
+export function getArchetypePbrMaps(): ArchetypePbrMaps {
+  if (cachedArchMaps) return cachedArchMaps;
+
+  // 1) Hızlı (parlak yeşil yerine solgun, lekeli, çökük yanaklı cilt)
+  const fastSkin = buildInfectedSkin({
+    seedOffset: 11,
+    baseRgb: [0.68, 0.70, 0.64],
+    eyeV: 0.43,
+    eyeUOff: 0.068,
+    mouthV: 0.68,
+    mouthScaleY: 2.9,
+    lesionBoost: 1.15,
+    bloodBoost: 1.1,
+  });
+
+  // 2) Dayanıklı (beton tozlu + belirgin enfeksiyon lezyonlu ve damarlı cilt)
+  const heavySkin = buildInfectedSkin({
+    seedOffset: 29,
+    baseRgb: [0.66, 0.67, 0.62],
+    eyeV: 0.45,
+    eyeUOff: 0.068,
+    mouthV: 0.69,
+    mouthScaleY: 3.1,
+    lesionBoost: 1.35,
+    bloodBoost: 1.2,
+  });
+
+  // 3) Çığlıkçı (çok solgun kül-gri cilt, derin göz çukuru ve çene açılımına hazır geniş ağız)
+  const screamerSkin = buildInfectedSkin({
+    seedOffset: 47,
+    baseRgb: [0.67, 0.69, 0.66],
+    eyeV: 0.46,
+    eyeUOff: 0.065,
+    mouthV: 0.70,
+    mouthScaleY: 2.35,
+    lesionBoost: 1.2,
+    bloodBoost: 1.35,
+  });
+
+  // 4) Beton tozu ve aşınma dokusu (dayanıklı reflektörlü yelek & iş pantolonu)
+  const W = 256;
+  const [dwC, dwCtx] = makeCanvas(W, W);
+  const [dwRC, dwRCtx] = makeCanvas(W, W);
+  const dwCol = new Uint8ClampedArray(W * W * 4);
+  const dwR = new Uint8ClampedArray(W * W * 4);
+  const dwH = new Float32Array(W * W);
+  for (let y = 0; y < W; y++) {
+    const v = y / W;
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const dust = fbm(u, v, 5, 7, 101);
+      const scuff = fbm(u, v, 4, 22, 137);
+      const weave = (Math.sin(u * 640) * 0.5 + Math.sin(v * 640) * 0.5) * 0.02;
+      const lowerDust = Math.pow(v, 1.4) * (0.35 + dust * 0.55);
+      const dAmt = Math.min(0.62, Math.max(0, dust - 0.35) * 0.55 + lowerDust * 0.52);
+      // Beton tozu gri-bej rengiyle karışır (vertexColor çarpımı için parlak baz)
+      const r = 0.88 - dAmt * 0.22 + (scuff - 0.5) * 0.12 + weave;
+      const g = 0.88 - dAmt * 0.22 + (scuff - 0.5) * 0.12 + weave;
+      const b = 0.86 - dAmt * 0.24 + (scuff - 0.5) * 0.11 + weave;
+      const i = (y * W + x) * 4;
+      dwCol[i] = clamp(r) * 255; dwCol[i + 1] = clamp(g) * 255; dwCol[i + 2] = clamp(b) * 255; dwCol[i + 3] = 255;
+      const rv = clamp(0.86 + dAmt * 0.12 - (scuff - 0.5) * 0.14) * 255;
+      dwR[i] = rv; dwR[i + 1] = rv; dwR[i + 2] = rv; dwR[i + 3] = 255;
+      dwH[y * W + x] = dust * 0.4 + scuff * 0.45 + weave * 2.5;
+    }
+  }
+  dwCtx.putImageData(new ImageData(dwCol as unknown as Uint8ClampedArray<ArrayBuffer>, W, W), 0, 0);
+  dwRCtx.putImageData(new ImageData(dwR as unknown as Uint8ClampedArray<ArrayBuffer>, W, W), 0, 0);
+  const dustyWorkwear: PbrTriple = {
+    map: toTex(dwC, true),
+    normalMap: heightToNormal(dwH, W, W, 1.8),
+    roughnessMap: toTex(dwRC, false),
+  };
+
+  // 5) Çizikli/beton tozlu baret dokusu
+  const [hhC, hhCtx] = makeCanvas(W, W);
+  const [hhRC, hhRCtx] = makeCanvas(W, W);
+  const hhCol = new Uint8ClampedArray(W * W * 4);
+  const hhR = new Uint8ClampedArray(W * W * 4);
+  const hhH = new Float32Array(W * W);
+  for (let y = 0; y < W; y++) {
+    const v = y / W;
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const dust = fbm(u, v, 4, 8, 173);
+      const scratch = fbm(u, v, 4, 28, 199);
+      const sc = scratch > 0.66 ? (scratch - 0.66) * 2.5 : 0;
+      const base = 0.90 - Math.max(0, dust - 0.42) * 0.25 - sc * 0.18;
+      const i = (y * W + x) * 4;
+      hhCol[i] = clamp(base) * 255; hhCol[i + 1] = clamp(base) * 255; hhCol[i + 2] = clamp(base * 0.97) * 255; hhCol[i + 3] = 255;
+      const rv = clamp(0.42 + dust * 0.38 + sc * 0.25) * 255;
+      hhR[i] = rv; hhR[i + 1] = rv; hhR[i + 2] = rv; hhR[i + 3] = 255;
+      hhH[y * W + x] = dust * 0.25 - sc * 0.6;
+    }
+  }
+  hhCtx.putImageData(new ImageData(hhCol as unknown as Uint8ClampedArray<ArrayBuffer>, W, W), 0, 0);
+  hhRCtx.putImageData(new ImageData(hhR as unknown as Uint8ClampedArray<ArrayBuffer>, W, W), 0, 0);
+  const hardHat: PbrTriple = {
+    map: toTex(hhC, true),
+    normalMap: heightToNormal(hhH, W, W, 1.5),
+    roughnessMap: toTex(hhRC, false),
+  };
+
+  // 6) Yıpranmış sağlık çalışanı bonesi (petrol-teal kumaş, lastik kenar, kir/leke)
+  const [scC, scCtx] = makeCanvas(W, W);
+  const [scRC, scRCtx] = makeCanvas(W, W);
+  const scCol = new Uint8ClampedArray(W * W * 4);
+  const scR = new Uint8ClampedArray(W * W * 4);
+  const scH = new Float32Array(W * W);
+  for (let y = 0; y < W; y++) {
+    const v = y / W;
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const grime = fbm(u, v, 5, 7, 211);
+      const fold = fbm(u, v, 4, 12, 229);
+      const elastic = v > 0.80 ? Math.sin(u * 220) * 0.5 + 0.5 : 0;
+      const gAmt = Math.max(0, grime - 0.38) * 0.55;
+      let r = 0.28 - gAmt * 0.14 + (fold - 0.5) * 0.06;
+      let g = 0.44 - gAmt * 0.20 + (fold - 0.5) * 0.06;
+      let b = 0.43 - gAmt * 0.20 + (fold - 0.5) * 0.06;
+      if (v > 0.80) { r *= 0.82; g *= 0.82; b *= 0.84; }
+      const i = (y * W + x) * 4;
+      scCol[i] = clamp(r) * 255; scCol[i + 1] = clamp(g) * 255; scCol[i + 2] = clamp(b) * 255; scCol[i + 3] = 255;
+      const rv = clamp(0.88 + grime * 0.1) * 255;
+      scR[i] = rv; scR[i + 1] = rv; scR[i + 2] = rv; scR[i + 3] = 255;
+      scH[y * W + x] = fold * 0.45 + elastic * 0.4;
+    }
+  }
+  scCtx.putImageData(new ImageData(scCol as unknown as Uint8ClampedArray<ArrayBuffer>, W, W), 0, 0);
+  scRCtx.putImageData(new ImageData(scR as unknown as Uint8ClampedArray<ArrayBuffer>, W, W), 0, 0);
+  const scrubCap: PbrTriple = {
+    map: toTex(scC, true),
+    normalMap: heightToNormal(scH, W, W, 1.6),
+    roughnessMap: toTex(scRC, false),
+  };
+
+  cachedArchMaps = { fastSkin, heavySkin, screamerSkin, dustyWorkwear, hardHat, scrubCap };
+  return cachedArchMaps;
+}
+
 function clamp(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }

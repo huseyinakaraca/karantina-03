@@ -5,10 +5,13 @@ export type ScreenMode = 'menu' | 'playing' | 'paused' | 'dead' | 'victory';
 export interface HudState {
   hp: number;
   maxHp: number;
+  armor: number;
+  maxArmor: number;
   stamina: number;
   exhausted: boolean;
   weaponName: string;
   activeSlot: number;
+  unlockedSlots: boolean[];
   mag: number;
   reserve: number;
   reloading: boolean;
@@ -22,6 +25,7 @@ export interface HudState {
 
 export interface HudCallbacks {
   onStart(): void;
+  onContinue?(): void;
   onStartArena?(): void;
   onResume(): void;
   onRestart(): void;
@@ -41,8 +45,13 @@ export class HUD {
   private toastEl!: HTMLElement;
   private hpBox!: HTMLElement;
   private hpVal!: HTMLElement;
+  private armorVal!: HTMLElement;
   private hpBar!: HTMLElement;
+  private armorBar!: HTMLElement;
   private stamBar!: HTMLElement;
+  private menuContinueBtn!: HTMLElement;
+  private deadContinueBtn!: HTMLElement;
+  private victoryDesc!: HTMLElement;
   private weaponNameEl!: HTMLElement;
   private slotEls: HTMLElement[] = [];
   private ammoMag!: HTMLElement;
@@ -94,9 +103,13 @@ export class HUD {
         <div class="hud-keys-hint">WASD Hareket · 1–4 / Tekerlek Silah · Sol Tık Ateş · Sağ Tık Nişan · R Doldur · F Fener · E Etkileşim</div>
         <div class="hud-bottom">
           <div class="hud-health" id="hud-hp-box">
-            <div class="unit">SAĞLIK / DAYANIKLILIK</div>
-            <div class="val" id="hud-hp">100</div>
+            <div class="unit">SAĞLIK · ZIRH / DAYANIKLILIK</div>
+            <div style="display:flex;align-items:baseline;gap:12px">
+              <div class="val" id="hud-hp">100</div>
+              <div id="hud-armor" style="font-size:15px;font-weight:700;color:#68b8e8;letter-spacing:0.06em">ZIRH 0</div>
+            </div>
             <div class="bar-bg"><div class="bar-fill" id="hud-hp-bar" style="width:100%"></div></div>
+            <div class="bar-bg" style="height:4px;margin-top:3px"><div id="hud-armor-bar" style="height:100%;width:0%;background:#56b2e8;transition:width .12s"></div></div>
             <div class="hud-stamina-bg"><div class="hud-stamina-fill" id="hud-stam-bar" style="width:100%"></div></div>
           </div>
           <div class="hud-right">
@@ -117,11 +130,12 @@ export class HUD {
 
       <div class="overlay menu-left active" id="scr-menu">
         <div class="panel transparent">
-          <div class="tag">BİRİM 03 · 1. AŞAMA</div>
+          <div class="tag">BİRİM 03 · 3. AŞAMA</div>
           <div class="title">SEKTÖR-7</div>
           <div class="subtitle">KARANTİNA PROTOKOLÜ</div>
           <div class="btn-col">
-            <button class="btn primary" id="btn-play">Oyuna Başla</button>
+            <button class="btn primary" id="btn-continue" style="display:none">Devam Et (Son Kayıt)</button>
+            <button class="btn primary" id="btn-play">Yeni Oyun</button>
             ${import.meta.env.DEV ? '<button class="btn" id="btn-arena">Test Alanı (DEV)</button>' : ''}
             <button class="btn" id="btn-menu-settings">Ayarlar</button>
             <button class="btn" id="btn-menu-controls">Kontroller</button>
@@ -203,7 +217,8 @@ export class HUD {
           <h2>HAYATTA KALAMADIN</h2>
           <div class="stats-box" id="dead-stats"></div>
           <div class="btn-col">
-            <button class="btn primary" id="btn-dead-restart">Yeniden Dene</button>
+            <button class="btn primary" id="btn-dead-continue" style="display:none">Son Kayıttan Devam Et</button>
+            <button class="btn" id="btn-dead-restart">Baştan Başlat</button>
             <button class="btn" id="btn-dead-menu">Ana Menü</button>
           </div>
         </div>
@@ -211,9 +226,9 @@ export class HUD {
 
       <div class="overlay" id="scr-victory">
         <div class="panel" style="border-top-color: var(--ok)">
-          <div class="tag" style="color: var(--ok)">1. AŞAMA TAMAMLANDI</div>
-          <h2>DEPOYA ULAŞTIN</h2>
-          <p class="desc">Güvenlik kapısı aşıldı ve karanlık depo kontrol altına alındı.</p>
+          <div class="tag" style="color: var(--ok)">TAHLİYE TAMAMLANDI</div>
+          <h2>SEKTÖR-7’DEN ÇIKTIN</h2>
+          <p class="desc" id="victory-desc">Tesis tahliye alanına ulaşıldı.</p>
           <div class="stats-box" id="victory-stats"></div>
           <div class="btn-col">
             <button class="btn primary" id="btn-vic-restart">Tekrar Oyna</button>
@@ -234,8 +249,13 @@ export class HUD {
     this.toastEl = q('#hud-toast');
     this.hpBox = q('#hud-hp-box');
     this.hpVal = q('#hud-hp');
+    this.armorVal = q('#hud-armor');
     this.hpBar = q('#hud-hp-bar');
+    this.armorBar = q('#hud-armor-bar');
     this.stamBar = q('#hud-stam-bar');
+    this.menuContinueBtn = q('#btn-continue');
+    this.deadContinueBtn = q('#btn-dead-continue');
+    this.victoryDesc = q('#victory-desc');
     this.weaponNameEl = q('#hud-wname');
     this.slotEls = Array.from(this.root.querySelectorAll<HTMLElement>('.hud-slot'));
     this.ammoMag = q('#hud-mag');
@@ -252,6 +272,8 @@ export class HUD {
     this.victoryStats = q('#victory-stats');
 
     q('#btn-play').onclick = () => this.cb.onStart();
+    this.menuContinueBtn.onclick = () => this.cb.onContinue?.();
+    this.deadContinueBtn.onclick = () => this.cb.onContinue?.();
     const arenaBtn = this.root.querySelector<HTMLElement>('#btn-arena');
     if (arenaBtn) arenaBtn.onclick = () => this.cb.onStartArena?.();
     q('#btn-resume').onclick = () => this.cb.onResume();
@@ -312,6 +334,22 @@ export class HUD {
     else if (mode === 'victory') this.victoryEl.classList.add('active');
   }
 
+  setHasCheckpoint(has: boolean, label?: string): void {
+    this.menuContinueBtn.style.display = has ? '' : 'none';
+    this.deadContinueBtn.style.display = has ? '' : 'none';
+    if (has && label) {
+      this.menuContinueBtn.textContent = `Devam Et (${label})`;
+      this.deadContinueBtn.textContent = `Son Kayıttan Devam Et (${label})`;
+    }
+  }
+
+  setVictoryRoute(route: 'loud' | 'quiet'): void {
+    this.victoryDesc.textContent =
+      route === 'loud'
+        ? 'Yükleme kapısı hızla açıldı ve alarm altında tahliye rampasından yağmura çıkıldı.'
+        : 'Uzun bakım geçidinden sessizce dolaşılarak alarm tetiklenmeden tahliye alanına ulaşıldı.';
+  }
+
   showStats(mode: 'dead' | 'victory', elapsed: number, kills: number, total: number, bestTime: number | null): void {
     const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     const html = `
@@ -347,13 +385,21 @@ export class HUD {
   update(dt: number, s: HudState, time: number): void {
     this.objEl.textContent = s.objective;
     this.hpVal.textContent = String(Math.ceil(s.hp));
+    this.armorVal.textContent = `ZIRH ${Math.ceil(s.armor)}`;
+    this.armorVal.style.opacity = s.armor > 0 ? '1' : '0.45';
     this.hpBar.style.width = `${Math.max(0, (s.hp / s.maxHp) * 100)}%`;
+    this.armorBar.style.width = `${Math.max(0, (s.armor / Math.max(1, s.maxArmor)) * 100)}%`;
     this.hpBox.classList.toggle('low', s.hp <= 30);
     this.stamBar.style.width = `${Math.max(0, Math.min(100, s.stamina))}%`;
     this.stamBar.classList.toggle('exhausted', s.exhausted);
 
     this.weaponNameEl.textContent = s.weaponName.toUpperCase();
-    this.slotEls.forEach((el, i) => el.classList.toggle('active', i === s.activeSlot));
+    this.slotEls.forEach((el, i) => {
+      el.classList.toggle('active', i === s.activeSlot);
+      const unlocked = s.unlockedSlots[i] ?? true;
+      el.style.opacity = unlocked ? '' : '0.28';
+      el.style.textDecoration = unlocked ? '' : 'line-through';
+    });
     this.ammoMag.textContent = String(s.mag);
     this.ammoRes.textContent = String(s.reserve);
     this.ammoStatus.textContent = s.reloading

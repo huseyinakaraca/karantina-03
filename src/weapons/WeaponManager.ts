@@ -10,6 +10,7 @@ export interface WeaponManagerEvents {
 /** 4 silah arasında güvenli geçiş, doldurma iptali ve mühimmat yönetimi. */
 export class WeaponManager {
   readonly weapons: WeaponInstance[];
+  unlocked: boolean[] = [true, true, true, true];
   activeIndex = 0;
   pendingIndex = -1;
   switchPhase: SwitchPhase = 'idle';
@@ -38,6 +39,7 @@ export class WeaponManager {
 
   select(index: number): boolean {
     const clamped = Math.max(0, Math.min(this.weapons.length - 1, index));
+    if (!this.unlocked[clamped]) return false;
     if (clamped === this.activeIndex && this.switchPhase === 'idle') return false;
     if (clamped === this.pendingIndex && this.switchPhase === 'holster') return false;
     // Doldurmayı mühimmat kaybı/çoğalması olmadan iptal et
@@ -59,7 +61,25 @@ export class WeaponManager {
     const base = this.pendingIndex >= 0 ? this.pendingIndex : this.activeIndex;
     const n = this.weapons.length;
     const dir = delta > 0 ? 1 : -1;
-    return this.select((base + dir + n) % n);
+    for (let step = 1; step <= n; step++) {
+      const cand = (base + dir * step + n * 2) % n;
+      if (this.unlocked[cand]) return this.select(cand);
+    }
+    return false;
+  }
+
+  unlock(id: WeaponId): number {
+    const idx = WEAPON_ORDER.indexOf(id);
+    if (idx < 0) return -1;
+    this.unlocked[idx] = true;
+    const w = this.weapons[idx];
+    w.mag = w.spec.magSize;
+    w.reserve = Math.max(w.reserve, w.spec.ammoPerPickup * 2);
+    return idx;
+  }
+
+  isUnlocked(index: number): boolean {
+    return Boolean(this.unlocked[index]);
   }
 
   tryFire(): boolean {
@@ -73,17 +93,18 @@ export class WeaponManager {
   }
 
   addUniversalAmmo(mult = 1): void {
-    for (const w of this.weapons) {
-      w.addReserve(Math.round(w.spec.ammoPerPickup * mult));
-    }
+    this.weapons.forEach((w, i) => {
+      if (this.unlocked[i]) w.addReserve(Math.round(w.spec.ammoPerPickup * mult));
+    });
   }
 
   refillAll(): void {
     for (const w of this.weapons) w.refill();
   }
 
-  reset(): void {
+  reset(unlockAll = true): void {
     for (const w of this.weapons) w.reset();
+    this.unlocked = unlockAll ? [true, true, true, true] : [true, false, false, false];
     this.activeIndex = 0;
     this.pendingIndex = -1;
     this.switchPhase = 'idle';

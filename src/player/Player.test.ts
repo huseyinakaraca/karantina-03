@@ -46,4 +46,12 @@ describe('Player stamina & look', () => {
     expect(a.yaw).toBeCloseTo(b.yaw, 6);
     expect(a.pitch).toBeCloseTo(b.pitch, 6);
   });
+
+  it('absorbs 60% of incoming damage with armor before reducing health', () => {
+    const p = new Player(0, 0, 0);
+    expect(p.addArmor(25)).toBe(true);
+    p.damage(20);
+    expect(p.armor).toBeCloseTo(13, 5);
+    expect(p.hp).toBeCloseTo(92, 5);
+  });
 });

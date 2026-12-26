@@ -13,8 +13,10 @@ export interface PlayerCallbacks {
 export class Player {
   readonly body: Body;
   readonly maxHp = 100;
+  readonly maxArmor = 50;
   readonly maxStamina = 100;
   hp = 100;
+  armor = 0;
   stamina = 100;
   exhausted = false;
   private staminaRegenDelay = 0;
@@ -56,6 +58,7 @@ export class Player {
     this.vx = 0; this.vz = 0;
     this.yaw = yaw; this.pitch = 0;
     this.hp = this.maxHp;
+    this.armor = 0;
     this.stamina = this.maxStamina;
     this.exhausted = false;
     this.staminaRegenDelay = 0;
@@ -69,7 +72,13 @@ export class Player {
 
   damage(amount: number, _from?: Vec2): void {
     if (!this.alive) return;
-    this.hp = Math.max(0, this.hp - amount);
+    let remaining = amount;
+    if (this.armor > 0) {
+      const absorbed = Math.min(this.armor, remaining * 0.6);
+      this.armor = Math.max(0, this.armor - absorbed);
+      remaining -= absorbed;
+    }
+    this.hp = Math.max(0, this.hp - remaining);
     this.hurtFlash = Math.min(1, this.hurtFlash + 0.75);
     this.shake = Math.min(1, this.shake + 0.55);
   }
@@ -77,6 +86,12 @@ export class Player {
   heal(amount: number): boolean {
     if (!this.alive || this.hp >= this.maxHp) return false;
     this.hp = Math.min(this.maxHp, this.hp + amount);
+    return true;
+  }
+
+  addArmor(amount: number): boolean {
+    if (!this.alive || this.armor >= this.maxArmor) return false;
+    this.armor = Math.min(this.maxArmor, this.armor + amount);
     return true;
   }
 

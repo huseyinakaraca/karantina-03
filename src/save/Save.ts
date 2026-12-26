@@ -37,3 +37,142 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = glo
 export function saveSettings(s: Settings, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
   try { storage?.setItem(KEY, JSON.stringify(s)); } catch { /* özel mod vb. */ }
 }
+
+// ---------- 3. Aşama Otomatik Kayıt (Checkpoint) Sistemi ----------
+export type CheckpointId = 'warehouse_entry' | 'research_exit';
+
+export interface WeaponSaveEntry {
+  unlocked: boolean;
+  mag: number;
+  reserve: number;
+}
+
+export interface EnemySaveEntry {
+  id: number;
+  hp: number;
+  x: number;
+  z: number;
+  yaw: number;
+  state: string;
+}
+
+export interface CheckpointSave {
+  version: 1;
+  checkpointId: CheckpointId;
+  savedAt: number;
+  elapsed: number;
+  kills: number;
+  objective: string;
+  player: {
+    x: number;
+    z: number;
+    yaw: number;
+    hp: number;
+    armor: number;
+    stamina: number;
+    flashlightOn: boolean;
+  };
+  weapons: {
+    activeIndex: number;
+    slots: WeaponSaveEntry[];
+  };
+  world: {
+    terminalUsed: boolean;
+    powerOn: boolean;
+    logRead: boolean;
+    elevatorCalled: boolean;
+    shortcutOpened: boolean;
+    loadingDoorOpened: boolean;
+    quietDoorOpened: boolean;
+    usedInteractables: string[];
+  };
+  enemies: EnemySaveEntry[];
+}
+
+const CHECKPOINT_KEY = 'sektor7.checkpoint.v1';
+
+export function sanitizeCheckpoint(raw: unknown): CheckpointSave | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  if (o.version !== 1) return null;
+  const cpId = o.checkpointId === 'warehouse_entry' || o.checkpointId === 'research_exit' ? o.checkpointId : null;
+  if (!cpId) return null;
+
+  const p = (o.player && typeof o.player === 'object' ? o.player : null) as Record<string, unknown> | null;
+  const w = (o.weapons && typeof o.weapons === 'object' ? o.weapons : null) as Record<string, unknown> | null;
+  const wd = (o.world && typeof o.world === 'object' ? o.world : null) as Record<string, unknown> | null;
+  if (!p || !w || !wd || !Array.isArray(w.slots)) return null;
+
+  const slots: WeaponSaveEntry[] = w.slots.slice(0, 4).map((s, idx) => {
+    const so = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+    return {
+      unlocked: idx === 0 ? true : Boolean(so.unlocked),
+      mag: Math.max(0, Math.floor(clamp(so.mag, 0, 99, 0))),
+      reserve: Math.max(0, Math.floor(clamp(so.reserve, 0, 999, 0))),
+    };
+  });
+  while (slots.length < 4) slots.push({ unlocked: slots.length === 0, mag: 0, reserve: 0 });
+
+  const enemies: EnemySaveEntry[] = Array.isArray(o.enemies)
+    ? o.enemies
+        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+        .map((e) => ({
+          id: Math.floor(clamp(e.id, 0, 999, 0)),
+          hp: clamp(e.hp, 0, 1000, 0),
+          x: clamp(e.x, -200, 200, 0),
+          z: clamp(e.z, -200, 200, 0),
+          yaw: clamp(e.yaw, -100, 100, 0),
+          state: typeof e.state === 'string' ? e.state : 'dormant',
+        }))
+    : [];
+
+  return {
+    version: 1,
+    checkpointId: cpId,
+    savedAt: typeof o.savedAt === 'number' && Number.isFinite(o.savedAt) ? o.savedAt : Date.now(),
+    elapsed: clamp(o.elapsed, 0, 86400, 0),
+    kills: Math.floor(clamp(o.kills, 0, 999, 0)),
+    objective: typeof o.objective === 'string' && o.objective.length > 0 ? o.objective : 'Tahliye alanına ulaş',
+    player: {
+      x: clamp(p.x, -200, 200, 0),
+      z: clamp(p.z, -200, 200, 0),
+      yaw: clamp(p.yaw, -100, 100, 0),
+      hp: clamp(p.hp, 1, 100, 100),
+      armor: clamp(p.armor, 0, 50, 0),
+      stamina: clamp(p.stamina, 0, 100, 100),
+      flashlightOn: typeof p.flashlightOn === 'boolean' ? p.flashlightOn : true,
+    },
+    weapons: {
+      activeIndex: Math.floor(clamp(w.activeIndex, 0, 3, 0)),
+      slots,
+    },
+    world: {
+      terminalUsed: Boolean(wd.terminalUsed),
+      powerOn: Boolean(wd.powerOn),
+      logRead: Boolean(wd.logRead),
+      elevatorCalled: Boolean(wd.elevatorCalled),
+      shortcutOpened: Boolean(wd.shortcutOpened),
+      loadingDoorOpened: Boolean(wd.loadingDoorOpened),
+      quietDoorOpened: Boolean(wd.quietDoorOpened),
+      usedInteractables: Array.isArray(wd.usedInteractables)
+        ? wd.usedInteractables.filter((id): id is string => typeof id === 'string')
+        : [],
+    },
+    enemies,
+  };
+}
+
+export function loadCheckpoint(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): CheckpointSave | null {
+  try {
+    const s = storage?.getItem(CHECKPOINT_KEY);
+    return sanitizeCheckpoint(s ? JSON.parse(s) : null);
+  } catch { return null; }
+}
+
+export function saveCheckpoint(cp: CheckpointSave, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
+  try { storage?.setItem(CHECKPOINT_KEY, JSON.stringify(cp)); } catch { /* özel mod vb. */ }
+}
+
+export function clearCheckpoint(storage: Pick<Storage, 'removeItem'> | undefined = globalThis.localStorage): void {
+  try { storage?.removeItem(CHECKPOINT_KEY); } catch { /* özel mod vb. */ }
+}

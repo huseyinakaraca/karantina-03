@@ -47,12 +47,13 @@ Bu belge, **SEKTÖR-7** projesinin 5 aşamalı geliştirme planını, tamamlanma
 **Kapsam:** Endüstriyel çevre detayları, ışık ve gölgeler, silah ve ortam sesleri, sade HUD, üç grafik profili ve varlık/performans optimizasyonu.
 
 - **Yapılacak işler:**
-  - [ ] `public/models/BoomBox.glb` (`10,6 MB`) modelini optimize et (doku çözünürlüğü/sıkıştırma) ve kullanılmayan/yedek varlıkların (`infected-slow-legacy.glb` vb.) üretim paketine etkisini kontrol et.
-  - [ ] Üç grafik profili (`Düşük` / `Orta` / `Yüksek`: gölge çözünürlüğü, piksel oranı, sis/partikül yoğunluğu) ekle ve ayarlara kaydet.
+  - [x] `public/models/BoomBox.glb` (`10,12 MiB` / `10,6 MB`) modelindeki 4 gömülü 2K PNG dokusu 512px JPEG’e dönüştürülerek **`0,28 MiB` (`282,8 KB`)** boyutuna indirildi (`-97,3%`), bellek içi önbellekle çift indirme giderildi ve eski modelin üretim paketine (`dist/`) kopyalanmadığı doğrulandı.
+  - [x] Üç grafik profili (`Düşük` / `Orta` / `Yüksek`: çizim çözünürlüğü, gölge kalitesi, efekt yoğunluğu ve dinamik oda ışık havuzu) eklendi ve `localStorage` ayarlarına kaydedildi.
+  - [x] 1080p yoğun çatışma kare süreleri (`RTX 4050`, `144 Hz` VSync) ve önbelleksiz toplam indirme boyutu ölçüldü (`28,71 MiB → 8,75 MiB`; yoğun çatışma `13,4 FPS → 94,8–135,9 FPS`). Toplam aktarım `8,75 MiB` ile `15–30 MB` hedefinin oldukça altında kaldı.
   - [ ] Endüstriyel çevre detaylarını, silah/ortam ses dengesini ve HUD okunabilirliğini cilala.
-  - [ ] Toplam indirme boyutunu (hedef: `15–30 MB`; mevcut `public/` + `dist`: `~21,6 MB`) ve yoğun çatışmadaki kare sürelerini (`p95`/`p99` ms) ölç; hedeften sapılırsa nedenini belgele.
-- **Tamamlanma ölçütü:** Boom Box boyutu ciddi oranda küçültülmüş, üç grafik profili çalışır durumda, yoğun çatışma kare süreleri ve toplam indirme boyutu raporlanmış olmalı.
-- **Doğrulama durumu:** Henüz başlanmadı (**Sıradaki iş**).
+- **Tamamlanma ölçütü:** Boom Box optimizasyonu, üç grafik profili, yoğun çatışma kare süreleri/indirme boyutu ölçümleri ve çevre/ses/HUD cilasının tamamlanması.
+- **Doğrulama durumu:** Performans, indirme boyutu ve üç grafik profili tamamlandı (`26/26` Vitest, `tsc --noEmit && vite build`, 1080p Chrome benchmark ve iki tahliye rotası geçti); **çevre, ses ve HUD cilası sıradaki iş**.
+- **Kanıtlar:** Benchmark: [bench-phase4.mjs](tools/bench-phase4.mjs), [optimize-boombox.mjs](tools/optimize-boombox.mjs) · Görseller: [p4-profile-low.png](docs/screens/p4-profile-low.png), [p4-profile-medium.png](docs/screens/p4-profile-medium.png), [p4-profile-high.png](docs/screens/p4-profile-high.png).
 
 ---
 

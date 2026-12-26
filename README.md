@@ -12,14 +12,14 @@ Terk edilmiş bir araştırma tesisinde geçen, TypeScript, Three.js (WebGL 2), 
 - [x] Dört enfektenin görünümü ve animasyonları
 - [ ] Tam tesis haritası, hikâye ve iki tahliye rotası *(iki rota doğrulandı; 15–25 dk ilk oynayış süresi gerçek oyuncuyla ölçülmedi)*
 - [x] Kaynak dengesi, kontrol noktaları ve Devam Et
-- [ ] Çevre, ses, HUD ve grafik ayarları *(üç grafik profili ve 4. aşama cilası bekleniyor)*
-- [ ] Performans ve indirme boyutu optimizasyonu *(10,6 MB Boom Box sıkıştırması ve yoğun çatışma ölçümü bekleniyor)*
+- [ ] Çevre, ses, HUD ve grafik ayarları *(üç grafik profili eklendi; çevre detayları, ses dengesi ve HUD cilası bekleniyor)*
+- [x] Performans ve indirme boyutu optimizasyonu
 - [ ] Bağımsız oyuncu testi ve hata düzeltmeleri
 - [ ] GitHub Pages’te oynanabilir ön sürüm *(kullanıcı onayı bekleniyor)*
 - [ ] Yayındaki sürümün masaüstü tarayıcı testi
 - [ ] v1.0.0 final sürümü ve portföy sunumu *(kullanıcı onayı bekleniyor)*
 
-**Sıradaki iş:** 4. aşama kapsamında `public/models/BoomBox.glb` (`10,6 MB`) modelini optimize etmek, üç grafik profili eklemek ve yoğun çatışmadaki kare süreleriyle toplam indirme boyutunu ölçmek — ayrıntılar için [ROADMAP.md](ROADMAP.md).
+**Sıradaki iş:** 4. aşamanın devamı olarak endüstriyel çevre detaylarını, silah/ortam ses dengesini ve sade HUD okunabilirliğini cilalamak — ayrıntılar için [ROADMAP.md](ROADMAP.md).
 
 ## Geliştirme Durumu
 - **1. Aşama (Tamamlandı):** Oynanabilir 3–5 dakikalık başlangıç bölümü (güvenlik noktası, çatlak camlı gözlem alanı, terminal, bakım geçidi, jeneratör odası ve sıralı aydınlatmalı karanlık depo), çarpışma/A* yol bulma, Pointer Lock, Türkçe menü/HUD ve Web Audio sentez motoru.

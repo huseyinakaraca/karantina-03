@@ -1,12 +1,17 @@
+export type GraphicsProfile = 'low' | 'medium' | 'high';
+
 export interface Settings {
   sensitivity: number; // 0.2 – 3
   fov: number;         // 60 – 100
   volume: number;      // 0 – 1
   shadows: boolean;
+  graphics: GraphicsProfile;
   bestTime: number | null; // saniye
 }
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, fov: 78, volume: 0.7, shadows: true, bestTime: null };
+export const DEFAULT_SETTINGS: Settings = {
+  sensitivity: 1, fov: 78, volume: 0.7, shadows: true, graphics: 'medium', bestTime: null,
+};
 const KEY = 'sektor7.settings.v1';
 
 const clamp = (v: unknown, lo: number, hi: number, d: number): number => {
@@ -18,11 +23,19 @@ const clamp = (v: unknown, lo: number, hi: number, d: number): number => {
 export function sanitizeSettings(raw: unknown): Settings {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const d = DEFAULT_SETTINGS;
+  const shadows = typeof o.shadows === 'boolean' ? o.shadows : d.shadows;
+  const graphics: GraphicsProfile =
+    o.graphics === 'low' || o.graphics === 'medium' || o.graphics === 'high'
+      ? o.graphics
+      : shadows
+        ? d.graphics
+        : 'low';
   return {
     sensitivity: clamp(o.sensitivity, 0.2, 3, d.sensitivity),
     fov: clamp(o.fov, 60, 100, d.fov),
     volume: clamp(o.volume, 0, 1, d.volume),
-    shadows: typeof o.shadows === 'boolean' ? o.shadows : d.shadows,
+    shadows,
+    graphics,
     bestTime: typeof o.bestTime === 'number' && o.bestTime > 0 && Number.isFinite(o.bestTime) ? o.bestTime : null,
   };
 }

@@ -10,7 +10,7 @@ import { Level, LevelEvents } from '../world/Level';
 import { TestArena } from '../world/TestArena';
 import { HUD, ScreenMode } from '../ui/HUD';
 import {
-  CheckpointId, CheckpointSave, loadCheckpoint, loadSettings, saveCheckpoint, saveSettings, Settings,
+  CheckpointId, CheckpointSave, GraphicsProfile, loadCheckpoint, loadSettings, saveCheckpoint, saveSettings, Settings,
 } from '../save/Save';
 import { Infected, WorldCtx } from '../enemies/Infected';
 import { isInfectedGlbLoaded, preloadInfectedModel, setLegacyDoctorMode } from '../enemies/InfectedModelLoader';
@@ -257,18 +257,43 @@ export class Game {
     while (this.camera.children.length > 0) this.camera.remove(this.camera.children[0]);
     this.camera.add(this.weaponView.root, this.flashlight, this.flashTarget);
     this.level.scene.add(this.camera);
+    this.applyGraphicsProfile(this.settings.graphics);
 
     this.elapsed = 0;
     this.kills = 0;
     this.shotBlockSprint = 0;
   }
 
+  private applyGraphicsProfile(profile: GraphicsProfile): void {
+    const dpr = window.devicePixelRatio || 1;
+    const ratio = profile === 'low' ? 0.72 : profile === 'high' ? Math.min(Math.max(dpr, 1.25), 2) : 1.0;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const shadowsOn = profile !== 'low' && this.settings.shadows;
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.renderer.shadowMap.type = profile === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.renderer.shadowMap.needsUpdate = true;
+
+    if (this.flashlight) {
+      this.flashlight.castShadow = shadowsOn;
+      const sz = profile === 'high' ? 1024 : 512;
+      if (this.flashlight.shadow.mapSize.x !== sz) {
+        this.flashlight.shadow.mapSize.set(sz, sz);
+        this.flashlight.shadow.map?.dispose();
+        this.flashlight.shadow.map = null;
+      }
+    }
+    if (this.level instanceof Level) {
+      this.level.applyGraphicsProfile(profile);
+    }
+  }
+
   private applySettings(s: Settings): void {
     this.settings = s;
     saveSettings(s);
     this.audio.setVolume(s.volume);
-    this.renderer.shadowMap.enabled = s.shadows;
-    this.flashlight.castShadow = s.shadows;
+    this.applyGraphicsProfile(s.graphics);
     if (this.mode !== 'playing') {
       this.camera.fov = s.fov;
       this.camera.updateProjectionMatrix();
@@ -782,6 +807,8 @@ export class Game {
           triangles: this.renderer.info.render.triangles,
           webgl2: this.renderer.capabilities.isWebGL2,
           rendererName: this.rendererName,
+          graphicsProfile: this.settings.graphics,
+          renderResolution: `${this.renderer.domElement.width}x${this.renderer.domElement.height}`,
           glbLoaded: isInfectedGlbLoaded(),
           player: {
             x: Number(this.player.x.toFixed(2)),
@@ -856,6 +883,10 @@ export class Game {
       setFlashlight: (on: boolean) => { this.player.flashlightOn = on; },
       wakeEnemy: (idx: number) => { this.level.infected[idx]?.wake(0); },
       continueCheckpoint: () => this.continueFromCheckpoint(),
+      setGraphicsProfile: (profile: GraphicsProfile) => {
+        const p: GraphicsProfile = profile === 'low' || profile === 'high' ? profile : 'medium';
+        this.applySettings({ ...this.settings, graphics: p, shadows: p !== 'low' });
+      },
       getRecoil: () => ({
         weaponKick: Number(this.recoil.weaponKick.toFixed(4)),
         weaponPitch: Number(this.recoil.weaponPitch.toFixed(4)),

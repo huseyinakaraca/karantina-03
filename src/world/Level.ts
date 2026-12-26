@@ -34,7 +34,21 @@ interface Particle {
 }
 
 import type { WeaponId } from '../weapons/Weapon';
-import type { CheckpointId } from '../save/Save';
+import type { CheckpointId, GraphicsProfile } from '../save/Save';
+
+/** BoomBox.glb bellekte önbelleklenir; yeniden başlatma/devamda tekrar indirilmez. */
+let cachedBoomboxScene: THREE.Group | null = null;
+
+interface VirtualLamp {
+  pos: THREE.Vector3;
+  color: number;
+  base: number;
+  current: number;
+  dist: number;
+  flicker: boolean;
+  seed: number;
+  mat: THREE.MeshStandardMaterial;
+}
 
 export interface LevelEvents {
   onTerminalUsed(): void;
@@ -80,6 +94,11 @@ export class Level {
   private labWallMat!: THREE.MeshStandardMaterial;
   private rainPoints: THREE.LineSegments | null = null;
   private rainPosAttr: THREE.BufferAttribute | null = null;
+  private rainCount = 260;
+  private effectScale = 0.7;
+  private activePoolCount = 6;
+  private virtualLamps: VirtualLamp[] = [];
+  private lightPool: THREE.PointLight[] = [];
   private labScreamerIdx = -1;
   private labReinforceIndices: number[] = [];
   private evacGuardIndices: number[] = [];
@@ -135,6 +154,14 @@ export class Level {
     // Ortam dolgusu (çok karanlık olmasın, siluetler okunabilsin)
     const hemi = new THREE.HemisphereLight(0x4c626e, 0x16191a, 0.55);
     this.scene.add(hemi);
+
+    // Sabit 8'li oda ışık havuzu (shader yeniden derlemeden en yakın lambaları aydınlatır)
+    for (let i = 0; i < 8; i++) {
+      const pl = new THREE.PointLight(0xffffff, 0, 16, 1.8);
+      pl.position.set(0, -100, 0);
+      this.scene.add(pl);
+      this.lightPool.push(pl);
+    }
 
     this.buildCheckpoint();
     this.buildMaintenanceCorridor();
@@ -192,7 +219,7 @@ export class Level {
     this.scene.add(panel);
   }
 
-  private lamp(x: number, y: number, z: number, color: number, intensity: number, dist: number, flicker = false, castShadow = false): { light: THREE.PointLight; mat: THREE.MeshStandardMaterial } {
+  private lamp(x: number, y: number, z: number, color: number, intensity: number, dist: number, flicker = false, _castShadow = false): { light: THREE.PointLight; mat: THREE.MeshStandardMaterial } {
     const housing = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.07, 0.22), this.mats.steelDark);
     housing.position.set(x, y, z);
     this.scene.add(housing);
@@ -200,16 +227,39 @@ export class Level {
     const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.04, 0.14), mat);
     bulb.position.y = -0.045;
     housing.add(bulb);
-    const light = new THREE.PointLight(color, intensity, dist, 1.8);
-    light.position.set(x, y - 0.16, z);
-    if (castShadow) {
-      light.castShadow = true;
-      light.shadow.mapSize.set(512, 512);
-      light.shadow.bias = -0.002;
-    }
-    this.scene.add(light);
-    if (flicker) this.flickerLights.push({ light, base: intensity, seed: Math.random() * 100, mat });
-    return { light, mat };
+
+    // Sanal lamba: sahneye doğrudan PointLight eklemek yerine 8'li dinamik ışık havuzundan beslenir
+    const proxy = {
+      intensity,
+      color: new THREE.Color(color),
+    } as unknown as THREE.PointLight;
+    const vl: VirtualLamp = {
+      pos: new THREE.Vector3(x, y - 0.16, z),
+      color,
+      base: intensity,
+      current: intensity,
+      dist,
+      flicker,
+      seed: Math.random() * 100,
+      mat,
+    };
+    this.virtualLamps.push(vl);
+    // Proxy üzerinden dışarıdan yapılan intensity/color güncellemelerini sanal lambaya yansıt
+    Object.defineProperty(proxy, 'intensity', {
+      get: () => vl.current,
+      set: (v: number) => { vl.current = v; if (!vl.flicker) vl.base = v; },
+    });
+    const origColor = new THREE.Color(color);
+    Object.defineProperty(proxy, 'color', {
+      get: () => origColor,
+    });
+    const origSetHex = origColor.setHex.bind(origColor);
+    origColor.setHex = (hex: number, cs?: THREE.ColorSpace) => {
+      vl.color = hex;
+      return origSetHex(hex, cs);
+    };
+    if (flicker) this.flickerLights.push({ light: proxy, base: intensity, seed: vl.seed, mat });
+    return { light: proxy, mat };
   }
 
   private addCrate(x: number, z: number, w = 1.0, h = 0.9, d = 1.0, mat: THREE.Material = this.mats.wood, ry = 0): void {
@@ -1038,12 +1088,9 @@ export class Level {
     const g = new THREE.Group();
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.22), new THREE.MeshStandardMaterial({ color: bodyHex, roughness: 0.45, metalness: 0.35 }));
     g.add(body);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.04, 0.06), new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 0.85 }));
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.04, 0.06), new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 1.35 }));
     stripe.position.y = 0.06;
     g.add(stripe);
-    const glow = new THREE.PointLight(accentHex, 0.9, 2.2, 2);
-    glow.position.y = 0.2;
-    g.add(glow);
     g.position.copy(pos);
     this.scene.add(g);
     return g;
@@ -1105,44 +1152,53 @@ export class Level {
 
   private loadBoomBox(x: number, y: number, z: number): void {
     if (typeof window === 'undefined') return;
+    const mount = (source: THREE.Group) => {
+      const model = source.clone(true);
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const maxHorizontal = Math.max(size.x, size.z, 0.001);
+      const scale = 0.56 / maxHorizontal;
+      model.scale.setScalar(scale);
+      model.updateMatrixWorld(true);
+      const scaledBox = new THREE.Box3().setFromObject(model);
+      const center = scaledBox.getCenter(new THREE.Vector3());
+      model.position.set(-center.x, -scaledBox.min.y, -center.z);
+      const wrapper = new THREE.Group();
+      wrapper.add(model);
+      wrapper.position.set(x, y, z);
+      wrapper.rotation.y = -Math.PI / 2;
+
+      this.boomboxEmissiveMats = [];
+      model.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const cloneMat = (m: THREE.Material) => {
+          const sm = m.clone() as THREE.MeshStandardMaterial;
+          if (sm && (sm.emissiveMap || (sm.emissive && (sm.emissive.r + sm.emissive.g + sm.emissive.b) > 0))) {
+            this.boomboxEmissiveMats.push(sm);
+          }
+          return sm;
+        };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(cloneMat) : cloneMat(mesh.material);
+      });
+      this.scene.add(wrapper);
+      this.boomboxLoaded = true;
+      this.setBoomBoxLit(this.powerOn);
+    };
+
+    if (cachedBoomboxScene) {
+      mount(cachedBoomboxScene);
+      return;
+    }
     const loader = new GLTFLoader();
     loader.load(
       './models/BoomBox.glb',
       (gltf) => {
-        const model = gltf.scene;
-        model.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(model);
-        const size = box.getSize(new THREE.Vector3());
-        const maxHorizontal = Math.max(size.x, size.z, 0.001);
-        const scale = 0.56 / maxHorizontal;
-        model.scale.setScalar(scale);
-        model.updateMatrixWorld(true);
-        const scaledBox = new THREE.Box3().setFromObject(model);
-        const center = scaledBox.getCenter(new THREE.Vector3());
-        // Alt yüzü tezgâh üstüne (y) oturt ve koridora (-X) döndür
-        model.position.set(-center.x, -scaledBox.min.y, -center.z);
-        const wrapper = new THREE.Group();
-        wrapper.add(model);
-        wrapper.position.set(x, y, z);
-        wrapper.rotation.y = -Math.PI / 2;
-
-        this.boomboxEmissiveMats = [];
-        model.traverse((obj) => {
-          const mesh = obj as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (const m of mats) {
-            const sm = m as THREE.MeshStandardMaterial;
-            if (sm && (sm.emissiveMap || (sm.emissive && (sm.emissive.r + sm.emissive.g + sm.emissive.b) > 0))) {
-              this.boomboxEmissiveMats.push(sm);
-            }
-          }
-        });
-        this.scene.add(wrapper);
-        this.boomboxLoaded = true;
-        this.setBoomBoxLit(this.powerOn);
+        cachedBoomboxScene = gltf.scene;
+        mount(cachedBoomboxScene);
       },
       undefined,
       (err) => console.warn('BoomBox.glb yüklenemedi:', err),
@@ -1257,8 +1313,18 @@ export class Level {
     for (const inf of this.infected) inf.tryAttachGlb();
   }
 
+  applyGraphicsProfile(profile: GraphicsProfile): void {
+    this.effectScale = profile === 'low' ? 0.35 : profile === 'high' ? 1.0 : 0.7;
+    this.activePoolCount = profile === 'low' ? 4 : profile === 'high' ? 8 : 6;
+    if (this.rainPoints) {
+      const activeVerts = Math.max(40, Math.round(this.rainCount * this.effectScale)) * 2;
+      this.rainPoints.geometry.setDrawRange(0, activeVerts);
+    }
+  }
+
   spawnImpact(pos: THREE.Vector3, kind: 'wall' | 'blood'): void {
-    const count = kind === 'blood' ? 10 : 6;
+    const base = kind === 'blood' ? 10 : 6;
+    const count = Math.max(2, Math.round(base * this.effectScale));
     const tex = kind === 'blood' ? this.bloodTex : Math.random() < 0.5 ? this.sparkTex : this.dustTex;
     for (let i = 0; i < count; i++) {
       const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.95 });
@@ -1313,6 +1379,26 @@ export class Level {
       this.alarmLights[1] && this.alarmLights[1].color.setHex(0x28ff70);
     } else {
       for (const l of this.alarmLights) l.intensity = 2.0 * pulse;
+    }
+
+    // Dinamik oda ışık havuzu: oyuncuya en yakın aktif lambaları havuza ata (shader yeniden derlemez)
+    const refX = actors[0]?.x ?? 0;
+    const refZ = actors[0]?.z ?? 0;
+    const lit = this.virtualLamps
+      .filter((vl) => vl.current > 0.05)
+      .map((vl) => ({ vl, d2: (vl.pos.x - refX) ** 2 + (vl.pos.z - refZ) ** 2 }))
+      .sort((a, b) => a.d2 - b.d2);
+    for (let i = 0; i < this.lightPool.length; i++) {
+      const pl = this.lightPool[i];
+      if (i < this.activePoolCount && i < lit.length) {
+        const { vl } = lit[i];
+        pl.position.copy(vl.pos);
+        pl.color.setHex(vl.color);
+        pl.intensity = vl.current;
+        pl.distance = vl.dist;
+      } else {
+        pl.intensity = 0;
+      }
     }
 
     // Yağmur şeritleri animasyonu (tahliye rampası)

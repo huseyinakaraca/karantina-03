@@ -19,7 +19,7 @@ describe('Save', () => {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => { store.set(k, v); },
     };
-    const input = { sensitivity: 1.4, fov: 85, volume: 0.5, shadows: false, bestTime: 94.2 };
+    const input = { sensitivity: 1.4, fov: 85, volume: 0.5, shadows: false, graphics: 'low' as const, bestTime: 94.2 };
     saveSettings(input, mock);
     expect(loadSettings(mock)).toEqual(input);
   });
@@ -35,7 +35,7 @@ describe('Save', () => {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => { store.set(k, v); },
     };
-    saveSettings({ sensitivity: 1.2, fov: 80, volume: 0.6, shadows: true, bestTime: 120 }, mock);
+    saveSettings({ sensitivity: 1.2, fov: 80, volume: 0.6, shadows: true, graphics: 'high', bestTime: 120 }, mock);
     saveCheckpoint({
       version: 1,
       checkpointId: 'research_exit',

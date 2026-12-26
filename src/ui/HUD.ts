@@ -177,6 +177,15 @@ export class HUD {
             <span class="val" id="val-vol">${Math.round(this.settings.volume * 100)}%</span>
           </div>
           <div class="setting-row">
+            <label for="opt-graphics">Grafik Profili</label>
+            <select id="opt-graphics" style="background:#0f181c;color:#e4ecee;border:1px solid rgba(130,175,185,0.35);padding:5px 10px;border-radius:3px;font:inherit">
+              <option value="low" ${this.settings.graphics === 'low' ? 'selected' : ''}>Düşük</option>
+              <option value="medium" ${this.settings.graphics === 'medium' ? 'selected' : ''}>Orta</option>
+              <option value="high" ${this.settings.graphics === 'high' ? 'selected' : ''}>Yüksek</option>
+            </select>
+            <span class="val" id="val-graphics">${this.settings.graphics === 'low' ? 'Düşük' : this.settings.graphics === 'high' ? 'Yüksek' : 'Orta'}</span>
+          </div>
+          <div class="setting-row">
             <label for="opt-shadows">Gölgeler</label>
             <input type="checkbox" id="opt-shadows" ${this.settings.shadows ? 'checked' : ''} />
             <span class="val"></span>
@@ -294,7 +303,16 @@ export class HUD {
     const sens = q('#opt-sens') as HTMLInputElement;
     const fov = q('#opt-fov') as HTMLInputElement;
     const vol = q('#opt-vol') as HTMLInputElement;
+    const gfx = q('#opt-graphics') as HTMLSelectElement;
     const sh = q('#opt-shadows') as HTMLInputElement;
+    gfx.onchange = () => {
+      const p = (gfx.value === 'low' || gfx.value === 'high' ? gfx.value : 'medium') as Settings['graphics'];
+      this.settings.graphics = p;
+      this.settings.shadows = p !== 'low';
+      sh.checked = this.settings.shadows;
+      q('#val-graphics').textContent = p === 'low' ? 'Düşük' : p === 'high' ? 'Yüksek' : 'Orta';
+      this.cb.onSettingsChange({ ...this.settings });
+    };
     sens.oninput = () => {
       this.settings.sensitivity = parseFloat(sens.value);
       q('#val-sens').textContent = this.settings.sensitivity.toFixed(2);

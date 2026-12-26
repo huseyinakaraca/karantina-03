@@ -1,3 +1,4 @@
+import { fitRespirator } from './Respirator';
 import * as THREE from 'three';
 import { getDoctorPbrMaps, getArchetypePbrMaps } from './DoctorTextures';
 import type { InfectedType } from './InfectedModelLoader';
@@ -565,6 +566,8 @@ function upgradeHeavyModel(model: THREE.Object3D): UpgradeResult {
     mesh.frustumCulled = false;
   });
 
+  const head = model.getObjectByName('Head');
+  if (head) fitRespirator(head, materials);
   return { materials, jawMorphMesh: null };
 }
 

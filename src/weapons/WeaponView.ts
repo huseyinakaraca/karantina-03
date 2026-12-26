@@ -1,3 +1,4 @@
+import { operatorHand, serviceSlide } from './Operator';
 import * as THREE from 'three';
 import type { Materials } from '../assets/Materials';
 import { muzzleFlashTexture } from '../assets/ProceduralTextures';
@@ -168,8 +169,11 @@ export class WeaponView {
         fGroup.rotation.y = side * 0.55;
       } else {
         // Alt kundak kavrayışı (pompalı / tüfek sol el)
-        fGroup.position.set(-0.021 + i * 0.014, 0.015, -0.022);
-        fGroup.rotation.x = -0.52;
+        fGroup.position.set(-0.016, 0.013, 0.021 - i * 0.016);
+        fGroup.rotation.order = 'YXZ';
+        fGroup.rotation.y = -Math.PI / 2;
+        fGroup.rotation.x = 0.82 - i * 0.08;
+        fGroup.scale.setScalar([0.98, 1.04, 1, 0.85][i]);
       }
       g.add(fGroup);
     }
@@ -270,15 +274,12 @@ export class WeaponView {
     // İşlenmiş metal sürgü (pahlı üst, ön/arka oluklar, oyuk kovan atım penceresi)
     const slide = new THREE.Group();
     slide.position.set(0, 0.041, -0.042);
-    const sMain = new THREE.Mesh(bevelBox(0.034, 0.034, 0.208, 0.0045), this.mats.gunSteel);
-    const sTop = new THREE.Mesh(bevelBox(0.026, 0.008, 0.204, 0.0025), this.mats.gunAlloy);
-    sTop.position.y = 0.019;
-    // Derin kovan atım penceresi + iç pirinç görünümü
+    const housing = serviceSlide(this.mats);
     const portRecess = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.016, 0.044), this.mats.rubber);
     portRecess.position.set(0.010, 0.010, -0.012);
     const breech = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.011, 0.036), this.mats.gunSteel);
     breech.position.set(0.004, 0.010, -0.012);
-    slide.add(sMain, sTop, portRecess, breech);
+    slide.add(housing, portRecess, breech);
 
     // Arka & ön sürgü olukları
     for (let i = 0; i < 6; i++) {
@@ -319,9 +320,9 @@ export class WeaponView {
     group.add(mag);
 
     // İki elli taktik tabanca tutuşu (sürgüyle çakışmaz)
-    const rightHand = this.buildGlovedHand(1, 'pistolRight');
+    const rightHand = operatorHand(1, this.mats);
     rightHand.position.set(0.028, -0.056, 0.066);
-    const leftHand = this.buildGlovedHand(-1, 'pistolLeft');
+    const leftHand = operatorHand(-1, this.mats);
     const leftRest = new THREE.Vector3(-0.038, -0.066, 0.034);
     const leftRestRot = new THREE.Euler(0, 0.12, 0);
     leftHand.position.copy(leftRest);

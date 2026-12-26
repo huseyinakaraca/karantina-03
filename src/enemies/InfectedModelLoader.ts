@@ -24,75 +24,126 @@ export interface InfectedGlbInstance {
   };
   materials: THREE.MeshStandardMaterial[];
   screamLight: THREE.PointLight | null;
-  baseEmissive: number;
   baseScale: THREE.Vector3;
+  baseTiltX: number;
+  baseTiltZ: number;
 }
 
-const ARCHETYPE_LOOK: Record<InfectedType, { color: number; emissive: number; emissiveInt: number; rough: number; scale: [number, number, number] }> = {
-  slow:     { color: 0xbac4b8, emissive: 0x0a140e, emissiveInt: 0.15, rough: 0.85, scale: [1.0, 1.0, 1.0] },
-  fast:     { color: 0xbfa095, emissive: 0x260904, emissiveInt: 0.25, rough: 0.72, scale: [0.90, 0.96, 0.90] },
-  heavy:    { color: 0x7e8d88, emissive: 0x061012, emissiveInt: 0.12, rough: 0.90, scale: [1.24, 1.14, 1.24] },
-  screamer: { color: 0xcfb096, emissive: 0xff4a14, emissiveInt: 0.08, rough: 0.78, scale: [0.95, 1.06, 0.95] },
+interface ArchetypeVisual {
+  url: string;
+  /** Orijinal vertex renklerini koruyarak tesise uygun kirli/solgun tonlama uygular (emissive YOK). */
+  tint: number;
+  rough: number;
+  scale: [number, number, number];
+  baseTiltX: number;
+  baseTiltZ: number;
+}
+
+const ARCHETYPE_VISUALS: Record<InfectedType, ArchetypeVisual> = {
+  slow: {
+    url: './models/infected-slow.glb',     // Doctor — kirli/yıpranmış laboratuvar önlüğü
+    tint: 0x829182,
+    rough: 0.86,
+    scale: [1.0, 1.0, 1.0],
+    baseTiltX: 0.08,
+    baseTiltZ: 0.04,
+  },
+  fast: {
+    url: './models/infected-fast.glb',     // Teen Zombie — ince yırtık kıyafetli koşucu
+    tint: 0x9ea398,
+    rough: 0.80,
+    scale: [0.94, 0.96, 0.94],
+    baseTiltX: 0.14,
+    baseTiltZ: -0.02,
+  },
+  heavy: {
+    url: './models/infected-heavy.glb',    // Groundworker — iri koruyucu ekipmanlı bakım işçisi
+    tint: 0x7a857c,
+    rough: 0.88,
+    scale: [1.15, 1.12, 1.16],
+    baseTiltX: 0.02,
+    baseTiltZ: 0,
+  },
+  screamer: {
+    url: './models/infected-screamer.glb', // Masked Plague Nurse — maskeli sağlık personeli
+    tint: 0x9fa3a0,
+    rough: 0.82,
+    scale: [0.97, 1.04, 0.97],
+    baseTiltX: 0.03,
+    baseTiltZ: -0.07,
+  },
 };
 
-let cachedGltf: GLTF | null = null;
-let loadPromise: Promise<GLTF | null> | null = null;
-let normalizedScale = 1;
-let normalizedOffsetY = 0;
+interface CachedEntry {
+  gltf: GLTF;
+  normScale: number;
+  normOffsetY: number;
+}
+
+const cache = new Map<InfectedType, CachedEntry>();
+let loadPromise: Promise<boolean> | null = null;
 
 /**
- * Polyfork "Bloated Drowned Seaman" (CC BY 4.0) GLB modelini tek sefer yükler ve önbelleğe alır.
- * Vitest / Node ortamında hata vermeden null döner.
+ * 4 tesis uyumlu Polyfork (CC BY 4.0) GLB modelini paralel yükler ve ayak/boy normalizasyonu yapar.
+ * Vitest / Node ortamında hata vermeden false döner.
  */
-export function preloadInfectedModel(url = './models/infected.glb'): Promise<boolean> {
+export function preloadInfectedModel(_unusedUrl?: string): Promise<boolean> {
   if (typeof window === 'undefined') return Promise.resolve(false);
-  if (cachedGltf) return Promise.resolve(true);
-  if (loadPromise) return loadPromise.then((g) => g !== null);
+  if (cache.size === 4) return Promise.resolve(true);
+  if (loadPromise) return loadPromise;
 
-  loadPromise = new Promise((resolve) => {
-    const loader = new GLTFLoader();
-    loader.load(
-      url,
-      (gltf) => {
-        // Orijinal modelin ayaklarını Y=0'a ve boyunu ~1.76m'ye normalize et
-        gltf.scene.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(gltf.scene);
-        const size = box.getSize(new THREE.Vector3());
-        const h = size.y > 0.01 ? size.y : 1;
-        normalizedScale = 1.76 / h;
-        normalizedOffsetY = -box.min.y * normalizedScale;
-        cachedGltf = gltf;
-        resolve(gltf);
-      },
-      undefined,
-      (err) => {
-        console.warn('GLB enfekte modeli yüklenemedi, yedek rig kullanılacak:', err);
-        resolve(null);
-      },
-    );
-  });
-  return loadPromise.then((g) => g !== null);
+  const loader = new GLTFLoader();
+  const types: InfectedType[] = ['slow', 'fast', 'heavy', 'screamer'];
+
+  loadPromise = Promise.all(
+    types.map(
+      (type) =>
+        new Promise<boolean>((resolve) => {
+          loader.load(
+            ARCHETYPE_VISUALS[type].url,
+            (gltf) => {
+              gltf.scene.updateMatrixWorld(true);
+              const box = new THREE.Box3().setFromObject(gltf.scene);
+              const size = box.getSize(new THREE.Vector3());
+              const h = size.y > 0.01 ? size.y : 1;
+              const normScale = 1.76 / h;
+              const normOffsetY = -box.min.y * normScale;
+              cache.set(type, { gltf, normScale, normOffsetY });
+              resolve(true);
+            },
+            undefined,
+            (err) => {
+              console.warn(`GLB enfekte (${type}) yüklenemedi:`, err);
+              resolve(false);
+            },
+          );
+        }),
+    ),
+  ).then((res) => res.every(Boolean));
+
+  return loadPromise;
 }
 
 export function isInfectedGlbLoaded(): boolean {
-  return cachedGltf !== null;
+  return cache.size === 4;
 }
 
 export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstance | null {
-  if (!cachedGltf) return null;
-  const look = ARCHETYPE_LOOK[type];
+  const entry = cache.get(type);
+  if (!entry) return null;
+  const vis = ARCHETYPE_VISUALS[type];
 
   const root = new THREE.Group();
-  const model = SkeletonUtils.clone(cachedGltf.scene);
+  const model = SkeletonUtils.clone(entry.gltf.scene);
 
   // Polyfork / Mixamo karakterleri +Z'ye bakar; Infected.yaw 0 = -Z olduğu için π döndür
   model.rotation.y = Math.PI;
   model.scale.set(
-    normalizedScale * look.scale[0],
-    normalizedScale * look.scale[1],
-    normalizedScale * look.scale[2],
+    entry.normScale * vis.scale[0],
+    entry.normScale * vis.scale[1],
+    entry.normScale * vis.scale[2],
   );
-  model.position.y = normalizedOffsetY * look.scale[1];
+  model.position.y = entry.normOffsetY * vis.scale[1];
 
   const materials: THREE.MeshStandardMaterial[] = [];
   model.traverse((obj) => {
@@ -100,27 +151,30 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
     if (!mesh.isMesh) return;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    // Bazı GLB'lerde frustum culling kemik hareketinde yanlış kırpma yapabilir
     mesh.frustumCulled = false;
+
     const orig = mesh.material;
-    if (Array.isArray(orig)) {
-      mesh.material = orig.map((m) => {
-        const c = m.clone() as THREE.MeshStandardMaterial;
-        applyLook(c, look);
-        materials.push(c);
-        return c;
-      });
-    } else if (orig) {
-      const c = orig.clone() as THREE.MeshStandardMaterial;
-      applyLook(c, look);
-      mesh.material = c;
+    const process = (m: THREE.Material): THREE.MeshStandardMaterial => {
+      const c = m.clone() as THREE.MeshStandardMaterial;
+      if (c.color) c.color.multiply(new THREE.Color(vis.tint));
+      c.roughness = vis.rough;
+      c.metalness = 0.04;
+      c.flatShading = false;
+      // Karanlıkta düz kırmızı/neon siluet oluşmaması için tüm gövde emissive sıfırlandı
+      if (c.emissive) {
+        c.emissive.setHex(0x000000);
+        c.emissiveIntensity = 0;
+      }
       materials.push(c);
-    }
+      return c;
+    };
+
+    if (Array.isArray(orig)) mesh.material = orig.map(process);
+    else if (orig) mesh.material = process(orig);
   });
 
   root.add(model);
 
-  // İskelet kemik referansları
   const findBone = (names: string[]): THREE.Object3D | null => {
     for (const n of names) {
       const found = model.getObjectByName(n);
@@ -138,11 +192,9 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
     rightFore: findBone(['RightForeArm', 'foreArmR']),
   };
 
-  // Animasyon karıştırıcısı
   const mixer = new THREE.AnimationMixer(model);
   const clipByName = (key: string) =>
-    cachedGltf!.animations.find((a) => a.name.toLowerCase().includes(key)) ?? null;
-
+    entry.gltf.animations.find((a) => a.name.toLowerCase().includes(key)) ?? null;
   const mkAction = (clip: THREE.AnimationClip | null) => {
     if (!clip) return null;
     const act = mixer.clipAction(clip);
@@ -155,11 +207,11 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
   const run = mkAction(clipByName('run'));
   if (idle) idle.play();
 
-  // Özel (çığlıkçı) enfekte için uyarı ışığı
+  // Çığlıkçı için yalnızca hazırlık/çığlık anında yanan lokal baş ışığı (normalde 0)
   let screamLight: THREE.PointLight | null = null;
   if (type === 'screamer') {
-    screamLight = new THREE.PointLight(0xff4a18, 0.7, 5.5, 2);
-    screamLight.position.set(0, 1.55, -0.25);
+    screamLight = new THREE.PointLight(0xff5220, 0, 5.0, 2);
+    screamLight.position.set(0, 1.58, -0.26);
     root.add(screamLight);
   }
 
@@ -171,16 +223,8 @@ export function createInfectedGlbInstance(type: InfectedType): InfectedGlbInstan
     bones,
     materials,
     screamLight,
-    baseEmissive: look.emissiveInt,
     baseScale: model.scale.clone(),
+    baseTiltX: vis.baseTiltX,
+    baseTiltZ: vis.baseTiltZ,
   };
-}
-
-function applyLook(mat: THREE.MeshStandardMaterial, look: { color: number; emissive: number; emissiveInt: number; rough: number }): void {
-  if (mat.color) mat.color.multiply(new THREE.Color(look.color));
-  mat.roughness = Math.min(1, Math.max(0.2, look.rough));
-  if (mat.emissive) {
-    mat.emissive.setHex(look.emissive);
-    mat.emissiveIntensity = look.emissiveInt;
-  }
 }

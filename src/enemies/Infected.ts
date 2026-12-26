@@ -567,10 +567,10 @@ export class Infected {
 
     g.mixer.update(dt);
 
-    // Gimbal-lock ve iskelet katlanmasını önlemek için tüm-gövde eğilme/sarsılma/zıplama katmanı
+    // Gimbal-lock ve iskelet katlanmasını önlemek için tür duruşu + hareket eğilme katmanı
     const fl = this.flinch;
-    let tiltX = 0;
-    let tiltZ = 0;
+    let tiltX = g.baseTiltX;
+    let tiltZ = g.baseTiltZ;
     let liftY = 0;
     let scaleY = 1;
 
@@ -585,9 +585,9 @@ export class Infected {
       scaleY = 1.08 + Math.sin(time * 30) * 0.03;
     } else if (this.state === 'windup') {
       const p = Math.min(1, this.stateT / Math.max(0.01, this.spec.windupDur));
-      tiltX = -0.16 * p;
+      tiltX = g.baseTiltX - 0.18 * p;
     } else if (this.state === 'attack') {
-      tiltX = 0.28;
+      tiltX = g.baseTiltX + 0.26;
       liftY = 0.04;
     } else if (this.state === 'stagger') {
       const p = Math.max(0, 1 - this.stateT / Math.max(0.01, this.spec.staggerDur));
@@ -610,22 +610,17 @@ export class Infected {
       g.model.scale.copy(g.baseScale);
     }
 
+    // Çığlıkçı: gövdeyi kırmızıya boyamak yerine yalnızca çığlık hazırlığı/anında lokal uyarı ışığı
     if (g.screamLight) {
       if (this.state === 'screamPrep') {
         const p = Math.min(1, this.stateT / Math.max(0.01, this.spec.screamPrepDur));
-        const flash = 0.65 + 0.35 * Math.sin(time * (14 + p * 20));
-        g.screamLight.intensity = (1.5 + p * 5.0) * flash;
-        g.screamLight.color.setHex(p > 0.65 ? 0xff1e0e : 0xff7a18);
-        for (const m of g.materials) m.emissiveIntensity = g.baseEmissive + p * 0.32 * flash;
+        const flash = 0.6 + 0.4 * Math.sin(time * (14 + p * 20));
+        g.screamLight.intensity = (1.6 + p * 4.5) * flash;
+        g.screamLight.color.setHex(p > 0.65 ? 0xff2210 : 0xff8020);
       } else if (this.state === 'scream') {
-        g.screamLight.intensity = 7.0;
-        for (const m of g.materials) m.emissiveIntensity = g.baseEmissive + 0.38;
-      } else if (this.state === 'dead') {
-        g.screamLight.intensity = 0;
-        for (const m of g.materials) m.emissiveIntensity = 0;
+        g.screamLight.intensity = 6.5;
       } else {
-        g.screamLight.intensity = 0.45 + 0.2 * Math.sin(time * 3);
-        for (const m of g.materials) m.emissiveIntensity = g.baseEmissive;
+        g.screamLight.intensity = 0;
       }
     }
   }

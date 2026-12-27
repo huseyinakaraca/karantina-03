@@ -23,6 +23,8 @@ Bu belge, **SEKTÖR-7** projesinin 5 aşamalı geliştirme planını, tamamlanma
   - [x] 4 özgün pahlı 1. şahıs silah modeli (`Tabanca`, `Pompalı`, `Hafif Makineli`, `Taktik Tüfek`), eklemli eldivenli eller, ekran merkezine hizalı nişan (ADS), 3 kanallı FPS-bağımsız geri tepme ve görünür doldurma animasyonları.
   - [x] Silah/eldiven `PMREM` ortam yansıması, kısa menzilli 1. şahıs ışık seti, ince yuvarlatılmış taktik tüfek optiği ve 1 metrede doktor yüz gölgesi/fener konisi düzeltmesi.
   - [x] 4 enfekte türünün (`Yavaş/Doktor`, `Hızlı`, `Dayanıklı`, `Çığlıkçı`) ortak PBR cilt/kıyafet/normal/UV yükseltmesi, kürek kaldırma, sağlık çalışanı bonesi + 3B menteşeli çene ve türlere özel duruş/saldırı animasyonları.
+  - [x] Blender 5.2 özgün 1. şahıs S7 pompalı tüfek + anatomik eldivenli eller (`s7-shotgun.glb`, `974 KB`, `16.706` üçgen) entegre edildi.
+  - [ ] `S7_HandRig_L` parmak kemiklerinin fişeği kavrama/bırakma keyframe animasyonu *(açık bırakıldı)*.
   - [ ] Fiziksel fare ve gerçek ses çıkışı ile oynanış hissinin manuel doğrulanması.
 - **Tamamlanma ölçütü:** Yakın plan (1 m / 3 m / 8 m) görselleri, hareket/isabet/ölüm testleri ve geri tepme videolarının hatasız doğrulanması; fiziksel fare hissinin kullanıcı tarafından onaylanması.
 - **Doğrulama durumu:** Otomatik testler ve Chrome görsel/video doğrulamaları tamamlandı (`26/26` Vitest, `144 FPS` RTX 4050); **fiziksel fare ve ses hissi manuel test bekliyor**.
@@ -36,9 +38,10 @@ Bu belge, **SEKTÖR-7** projesinin 5 aşamalı geliştirme planını, tamamlanma
 - **Yapılacak işler:**
   - [x] Depoda iki rota (Ana Yükleme Hattı + Dar Servis Yolu), Araştırma Kanadı (karantina kaydı, gözlem camlı izole oda, asansör terminali ve çığlıkçı karşılaşması), Batı Bakım Kestirmesi ve yağmurlu/gün ışıklı Tahliye Alanı (Gürültülü Yükleme Kapısı vs Sessiz Bakım Yolu).
   - [x] Ana senaryoda tabancayla başlangıç, diğer 3 silahın haritada keşfi (test alanında 4 silah açık), zırh sistemi, depo girişi ve araştırma çıkışı otomatik kayıtları ve `Devam Et` geri yüklemesi.
-  - [ ] İlk kez oynayan gerçek bir oyuncuyla 15–25 dakika oynanış süresi hedefinin ölçülmesi.
-- **Tamamlanma ölçütü:** İki tahliye rotasının da zaferle tamamlanması, ölüm ve sayfa yenileme sonrasında ilerlemenin tutarlı yüklenmesi, gerçek oyuncu süre ölçümünün alınması.
-- **Doğrulama durumu:** Otomatik Chrome E2E testi (`70,1 sn`) ile iki çıkış rotası, ölümden devam ve sayfa yenileme sonrası kayıt yükleme doğrulandı (`0` hata); **15–25 dk ilk oynayış süresi henüz gerçek oyuncuyla ölçülmedi**.
+  - [x] 8 bölümlük karantina/tahliye senaryosu (`Campaign.ts`, [docs/mission-design.md](docs/mission-design.md)): çift devreli jeneratör + sigorta, depo yük yönlendirme, 60 kPa havalandırma bulmacası, su basmış elektrik bölümü (2 çözüm), Veri Merkezi sunucu odası + dinamik personel eşleştirme + güvenli tam ekran terminal (`broadcast`/`shutdown`), Bölüm 7 karantina ihlali, `pre_evac` otomatik kaydı, görüş hattı korumalı etkileşim ve erken zafer engeli eklendi.
+  - [ ] İlk kez oynayan gerçek bir oyuncuyla 45 dakika oynanış süresi hedefinin ölçülmesi *(doğrulanmadı)*.
+- **Tamamlanma ölçütü:** 8 bölümün ve iki tahliye rotasının zaferle tamamlanması, ölüm ve sayfa yenileme sonrasında ilerlemenin tutarlı yüklenmesi, gerçek oyuncu süre ölçümünün alınması.
+- **Doğrulama durumu:** Otomatik Chrome E2E testi (`143,6 sn`) ile 8 bölüm, erken zafer engeli, güvenli terminal, `pre_evac` kaydı, iki çıkış rotası, ölüm→devam, sayfa yenileme ve `Esc` doğrulandı (`31/31` Vitest, `0` hata); **45 dk ilk oynayış süresi henüz gerçek oyuncuyla doğrulanmadı**.
 - **Kanıtlar:** Commitler [`6e98947`](https://github.com/huseyinakaraca/karantina-03/commit/6e98947), [`a957ff1`](https://github.com/huseyinakaraca/karantina-03/commit/a957ff1) · Testler: [Save.test.ts](src/save/Save.test.ts), [verify-phase3.mjs](tools/verify-phase3.mjs) · Görseller: [p3-warehouse.png](docs/screens/p3-warehouse.png), [p3-research-wing.png](docs/screens/p3-research-wing.png), [p3-shortcut-wing.png](docs/screens/p3-shortcut-wing.png), [p3-evac-loud.png](docs/screens/p3-evac-loud.png), [p3-evac-quiet.png](docs/screens/p3-evac-quiet.png).
 
 ---

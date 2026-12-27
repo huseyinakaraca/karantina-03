@@ -35,6 +35,17 @@ interface Particle {
 
 import type { WeaponId } from '../weapons/Weapon';
 import type { CheckpointId, GraphicsProfile } from '../save/Save';
+import {
+  CampaignState,
+  canTriggerVictory,
+  computeVentPressure,
+  createInitialCampaignState,
+  DataCenterChoice,
+  getTargetPersonnel,
+  isPressureSafe,
+  isWestHazardCleared,
+  sanitizeCampaignState,
+} from '../core/Campaign';
 
 /** BoomBox.glb bellekte önbelleklenir; yeniden başlatma/devamda tekrar indirilmez. */
 let cachedBoomboxScene: THREE.Group | null = null;
@@ -65,6 +76,9 @@ export interface LevelEvents {
   onShortcutOpened?(): void;
   onEvacDoorOpened?(route: 'loud' | 'quiet'): void;
   onCheckpointReached?(id: CheckpointId): void;
+  onCampaignNotice?(msg: string, dur?: number): void;
+  onOpenDataCenterTerminal?(): void;
+  onCampaignChanged?(): void;
 }
 
 export class Level {
@@ -77,10 +91,13 @@ export class Level {
   readonly researchDoor!: Door;
   readonly labExitDoor!: Door;
   readonly shortcutDoor!: Door;
+  readonly dataCenterDoor!: Door;
+  readonly breachDoor!: Door;
   readonly loadingBayDoor!: Door;
   readonly quietBypassDoor!: Door;
   readonly interactables: Interactable[] = [];
   readonly infected: Infected[] = [];
+  readonly campaign: CampaignState = createInitialCampaignState();
 
   terminalUsed = false;
   powerOn = false;
@@ -91,6 +108,14 @@ export class Level {
   quietDoorOpened = false;
   evacRoute: 'loud' | 'quiet' = 'quiet';
   private savedCheckpoints = new Set<CheckpointId>();
+  private freightCrateMesh: THREE.Mesh | null = null;
+  private freightLampMat: THREE.MeshStandardMaterial | null = null;
+  private ventScreen: ScreenCanvas | null = null;
+  private westWaterMesh: THREE.Mesh | null = null;
+  private westSparkLight: THREE.PointLight | null = null;
+  private westHazardCooldown = 0;
+  private breachEnemyIndices: number[] = [];
+  private corridorEnemyIdx = -1;
   private labWallMat!: THREE.MeshStandardMaterial;
   private rainPoints: THREE.LineSegments | null = null;
   private rainPosAttr: THREE.BufferAttribute | null = null;
@@ -169,11 +194,12 @@ export class Level {
     this.buildWarehouse();
     this.buildResearchWing();
     this.buildWestMaintenanceShortcut();
+    this.buildDataCenter();
     this.buildEvacuationArea();
     this.buildInfected();
 
-    // Yol bulma ızgarası (tüm genişletilmiş tesis: X -16.5..17.5, Z -56.5..4.5)
-    this.nav = new NavGrid(this.world, -16.5, -56.5, 17.5, 4.5, 0.5, 0.4, ['door', 'glass']);
+    // Yol bulma ızgarası (tüm 8 bölümlük tesis + Veri Merkezi: X -24.0..17.5, Z -56.5..4.5)
+    this.nav = new NavGrid(this.world, -24.0, -56.5, 17.5, 4.5, 0.5, 0.4, ['door', 'glass']);
   }
 
   // ---------- Yardımcılar ----------
@@ -380,9 +406,14 @@ export class Level {
       used: false,
       enabled: true,
       onUse: () => {
+        if (this.terminalUsed) return;
         this.terminalUsed = true;
+        this.campaign.terminalUsed = true;
+        if (!this.campaign.logsFound.includes('shift_log')) this.campaign.logsFound.push('shift_log');
         this.renderTerminalScreen();
+        if (this.corridorEnemyIdx >= 0) this.infected[this.corridorEnemyIdx]?.wake(1.2);
         this.events.onTerminalUsed();
+        this.events.onCampaignChanged?.();
       },
     });
 
@@ -519,6 +550,26 @@ export class Level {
       },
     });
 
+    // Yedek Sigorta Dolabı (Bölüm 2: Çift devre için bakım odasında açık etiketli sigorta)
+    this.sign(11.18, 1.95, -7.8, Math.PI / 2, 'YEDEK SİGORTA PANOSU', 'JENERATÖR DEVRE-2 İÇİN', '#1e1606', '#ffcc44', 1.4, 0.36);
+    const fuseBox = this.makePickupBox(new THREE.Vector3(11.35, 1.05, -7.8), 0x44e8ff, 0x1c2c34);
+    this.interactables.push({
+      id: 'spare_fuse',
+      label: '[E] Yedek Sigortayı Al (Devre-2)',
+      pos: new THREE.Vector3(11.35, 1.05, -7.8),
+      radius: 2.3,
+      used: false,
+      enabled: true,
+      mesh: fuseBox,
+      onUse: () => {
+        if (this.campaign.fusePicked) return;
+        this.campaign.fusePicked = true;
+        fuseBox.visible = false;
+        this.events.onCampaignNotice?.('Yedek sigorta alındı! Jeneratör panosuna takarak iki devreyi birden çalıştırabilirsin.', 3.8);
+        this.events.onCampaignChanged?.();
+      },
+    });
+
     // Amber bakım lambaları
     this.lamp(8.5, H - 0.04, 1.0, 0xffaa44, 4.4, 10, true, false);
     this.lamp(13.0, H - 0.04, 1.0, 0xffaa44, 4.2, 10, false, false);
@@ -586,12 +637,63 @@ export class Level {
 
     this.interactables.push({
       id: 'generator',
-      label: '[E] Jeneratörü Çalıştır',
+      label: '[E] Jeneratörü Çalıştır (Kapı Devresi / Tam Güç)',
       pos: new THREE.Vector3(13.0, 1.1, -13.4),
       radius: 2.6,
       used: false,
       enabled: true,
-      onUse: () => this.activateGenerator(),
+      onUse: () => this.activateGenerator(this.campaign.fusePicked || this.campaign.fuseInstalled ? 'both' : 'doors'),
+    });
+
+    // İki ayrı devre seçici + sigorta yuvası (Bölüm 2: Aydınlık uzun yol vs Karanlık kısa yol)
+    this.solid(11.2, 0.65, -13.65, 0.55, 1.3, 0.4, this.mats.steelDark, 'prop');
+    this.sign(11.2, 1.62, -13.42, 0, 'DEVRE SEÇİCİ & SİGORTA', 'AYDINLATMA VEYA KAPI DEVRESİ', '#121c1e', '#68e8ff', 1.45, 0.36);
+    this.interactables.push({
+      id: 'gen_circuit_lights',
+      label: '[E] Aydınlatma Devresini Aç (Aydınlık Yol)',
+      pos: new THREE.Vector3(11.2, 1.1, -13.3),
+      radius: 2.4,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        if (this.campaign.circuitMode === 'both') return;
+        this.campaign.circuitMode = this.campaign.fuseInstalled ? 'both' : 'lights';
+        this.seqTimer = 0.15;
+        this.seqIndex = 0;
+        this.setBoomBoxLit(true);
+        for (const wl of this.warehouseLamps) {
+          wl.on = true;
+          wl.light.intensity = wl.targetIntensity;
+          wl.fixtureMat.emissiveIntensity = 2.6;
+        }
+        this.events.onCampaignNotice?.(
+          this.campaign.fusePicked
+            ? 'Aydınlatma devresi aktif! Sigortayı takarak güvenlik kapısını da açabilirsin.'
+            : 'Aydınlatma devresi aktif! İkinci devre için bakım koridorundan yedek sigortayı al.',
+          4.0,
+        );
+        this.events.onCampaignChanged?.();
+      },
+    });
+    this.solid(14.8, 0.65, -13.65, 0.55, 1.3, 0.4, this.mats.steelDark, 'prop');
+    this.interactables.push({
+      id: 'install_fuse',
+      label: '[E] Yedek Sigortayı Tak (Çift Devre)',
+      pos: new THREE.Vector3(14.8, 1.1, -13.3),
+      radius: 2.4,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        if (this.campaign.fuseInstalled) return;
+        if (!this.campaign.fusePicked) {
+          const it = this.interactables.find((i) => i.id === 'install_fuse');
+          if (it) it.used = false;
+          this.events.onCampaignNotice?.('Sigorta eksik! Bakım koridorundaki Yedek Sigorta Panosunu kontrol et.', 3.2);
+          return;
+        }
+        this.campaign.fuseInstalled = true;
+        this.activateGenerator('both');
+      },
     });
 
     // Yan variller ve lambalar
@@ -603,21 +705,32 @@ export class Level {
     this.alarmLights.push(alarm.light);
   }
 
-  private activateGenerator(): void {
-    if (this.powerOn) return;
+  private activateGenerator(mode: 'doors' | 'both' = 'both'): void {
+    const firstActivation = !this.powerOn;
     this.powerOn = true;
-    this.seqTimer = 0.25;
-    this.seqIndex = 0;
-    this.wakeTimer = 0.9;
+    this.campaign.powerOn = true;
+    this.campaign.circuitMode = mode === 'both' || this.campaign.fuseInstalled || this.campaign.circuitMode === 'lights' ? 'both' : 'doors';
+    if (this.campaign.circuitMode === 'both') {
+      this.seqTimer = 0.25;
+      this.seqIndex = 0;
+    }
+    if (firstActivation) this.wakeTimer = 0.9;
     this.leverPivot.rotation.x = -0.55;
     this.genBeaconMat.emissive.setHex(0x28ff70);
-    this.genScreen.draw(['GÜÇ ÇIKIŞI: %100', 'DEPO IŞIKLARI: AÇILIYOR', 'GÜVENLİK KAPISI: AÇIK'], '#5aff9a', '#02150a', 'JENERATÖR AKTİF');
+    this.genScreen.draw(
+      ['GÜÇ ÇIKIŞI: %100', this.campaign.circuitMode === 'both' ? 'ÇİFT DEVRE: AKTİF' : 'KAPI DEVRESİ: AKTİF', 'GÜVENLİK KAPISI: AÇIK'],
+      '#5aff9a',
+      '#02150a',
+      'JENERATÖR AKTİF',
+    );
     this.renderTerminalScreen();
     this.setBoomBoxLit(true);
     this.securityDoor.setLocked(false);
     this.exitBeaconMat.emissive.setHex(0x28ff70);
     this.exitSignMat.emissive.setHex(0x30ff70);
-    this.events.onPowerOn();
+    if (firstActivation) this.events.onPowerOn();
+    else this.events.onCampaignNotice?.('Çift devre aktif! Depo aydınlatması ve güvenlik kapıları tam güçte.', 3.4);
+    this.events.onCampaignChanged?.();
   }
 
   // ---------- 4. Genişletilmiş Depo (İki Rota: Ana Yükleme Koridoru & Dar Servis Yolu) ----------
@@ -696,11 +809,37 @@ export class Level {
     this.solid(0, 3.4, -26.0, 2.2, 2.0, T, this.mats.concreteBlock);
 
     const resCol = this.world.add([-1.0, 0, -26.08], [1.0, 2.4, -25.92], 'door');
-    const resDoor = new Door({ cx: 0, cz: -26.0, width: 2.0, height: 2.4, normal: 'z', auto: true, locked: false }, resCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
+    const resDoor = new Door({ cx: 0, cz: -26.0, width: 2.0, height: 2.4, normal: 'z', auto: true, locked: true }, resCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
     resDoor.onMove = (open) => this.events.onDoorMove(new THREE.Vector3(0, 1.2, -26.0), open);
     this.scene.add(resDoor.group);
     this.doors.push(resDoor);
     (this as { researchDoor: Door }).researchDoor = resDoor;
+
+    // Bölüm 3: Yük Asansörü / Araştırma Geçidi önünde sıkışan yük + Yönlendirme Kontrol Paneli
+    this.freightCrateMesh = this.decor(0, 0.85, -24.7, 1.5, 1.7, 0.95, this.mats.crateOlive, true);
+    this.solid(4.8, 0.6, -23.5, 0.55, 1.2, 0.45, this.mats.steelDark, 'prop');
+    this.freightLampMat = new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xff4422, emissiveIntensity: 2.2 });
+    const frLamp = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.08), this.freightLampMat);
+    frLamp.position.set(4.8, 1.35, -23.25);
+    this.scene.add(frLamp);
+    this.sign(4.8, 1.95, -23.4, 0, 'YÜK YÖNLENDİRME PANELİ', 'SIKIŞAN YÜKÜ HAT-B’YE AL', '#1e1408', '#ffbb44', 1.6, 0.4);
+    this.interactables.push({
+      id: 'freight_panel',
+      label: '[E] Sıkışan Yükü Diğer Hatta Yönlendir',
+      pos: new THREE.Vector3(4.8, 1.0, -23.2),
+      radius: 2.5,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        if (this.campaign.freightRerouted) return;
+        this.campaign.freightRerouted = true;
+        if (this.freightCrateMesh) this.freightCrateMesh.position.set(3.2, 0.85, -24.7);
+        if (this.freightLampMat) this.freightLampMat.emissive.setHex(0x30ff80);
+        this.researchDoor.setLocked(false);
+        this.events.onCampaignNotice?.('Yük Hat-B’ye yönlendirildi! Araştırma Kanadı kapısı açıldı.', 3.6);
+        this.events.onCampaignChanged?.();
+      },
+    });
 
     const resTex = signTexture('ARAŞTIRMA KANADI', 'SEKTÖR-7 LABORATUVAR →', { bg: '#0c1b1d', fg: '#68e8c8', border: '#68e8c8' });
     this.exitSignMat = new THREE.MeshStandardMaterial({
@@ -810,9 +949,9 @@ export class Level {
     this.solid(1.8, 0.48, -37.5, 1.2, 0.96, 0.65, this.mats.steelDark, 'prop');
     this.addCrate(8.4, -38.0, 1.2, 1.0, 1.2, this.mats.crateOlive);
 
-    // 1) Karantina Kaydı Terminali (neden başladığını açıklar)
+    // 1) Karantina Kaydı Terminali (neden başladığını ve tahliye sisteminin hatasını açıklar)
     const logScr = new ScreenCanvas(512, 256);
-    logScr.draw(['GÜNLÜK 07-B — SIZINTI', 'KRİO-KAPSÜL 04 ARIZASI', '[E] KAYDI OKU / DİNLE'], '#68e8ff', '#06141a', 'ARAŞTIRMA KAYDI');
+    logScr.draw(['GÜNLÜK 07-B — SIZINTI', 'TAHLİYE SİSTEMİ ENFEKTELERİ SAĞLIKLI', 'İŞARETLİYOR! [E] KAYDI OKU'], '#68e8ff', '#06141a', 'ARAŞTIRMA KAYDI');
     const logPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.36), new THREE.MeshBasicMaterial({ map: logScr.texture }));
     logPlane.position.set(-3.8, 1.18, -30.1);
     this.scene.add(logPlane);
@@ -825,15 +964,56 @@ export class Level {
       enabled: true,
       onUse: () => {
         this.logRead = true;
+        this.campaign.logRead = true;
+        if (!this.campaign.logsFound.includes('quarantine_log')) this.campaign.logsFound.push('quarantine_log');
         this.events.onResearchLogRead?.();
+        this.events.onCampaignChanged?.();
         const it = this.interactables.find((i) => i.id === 'research_log');
         if (it) it.used = false; // tekrar okunabilir
       },
     });
 
-    // 2) Tahliye Asansörü Güvenlik Terminali (çığlıkçıyı tetikler ve çıkış kapısını açar)
+    // 1B) Bölüm 4: Havalandırma Basınç Bulmacası (2 geri alınabilir vana + canlı gösterge + oda içi ipucu)
+    this.solid(-4.6, 0.55, -36.0, 0.55, 1.1, 2.2, this.mats.steelDark, 'prop');
+    this.ventScreen = new ScreenCanvas(512, 256);
+    this.renderVentScreen();
+    const ventPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.42), new THREE.MeshBasicMaterial({ map: this.ventScreen.texture }));
+    ventPlane.position.set(-4.3, 1.38, -36.0);
+    ventPlane.rotation.y = Math.PI / 2;
+    this.scene.add(ventPlane);
+    this.sign(-5.82, 2.25, -36.0, Math.PI / 2, 'HAVALANDIRMA HEDEFİ: 60 kPa', 'VANA A (+20) · VANA B (-10) · GERİ ALINABİLİR', '#0b181c', '#68e8ff', 2.2, 0.44);
+    this.interactables.push({
+      id: 'vent_valve_a',
+      label: '[E] Vana A Çevir (+20 kPa)',
+      pos: new THREE.Vector3(-4.2, 1.0, -35.2),
+      radius: 2.2,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        this.campaign.valveA = (this.campaign.valveA + 1) % 4;
+        this.updateVentPuzzle();
+        const it = this.interactables.find((i) => i.id === 'vent_valve_a');
+        if (it) it.used = false;
+      },
+    });
+    this.interactables.push({
+      id: 'vent_valve_b',
+      label: '[E] Vana B Çevir (-10 kPa)',
+      pos: new THREE.Vector3(-4.2, 1.0, -36.8),
+      radius: 2.2,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        this.campaign.valveB = (this.campaign.valveB + 1) % 4;
+        this.updateVentPuzzle();
+        const it = this.interactables.find((i) => i.id === 'vent_valve_b');
+        if (it) it.used = false;
+      },
+    });
+
+    // 2) Tahliye Asansörü Güvenlik Terminali (basınç 60 kPa olunca açılır, çığlıkçıyı tetikler)
     const elevScr = new ScreenCanvas(512, 256);
-    elevScr.draw(['TAHLİYE PROTOKOLÜ', 'KAPI: KİLİTLİ', '[E] TAHLİYE ASANSÖRÜNÜ ÇAĞIR'], '#ffbb44', '#160d04', 'GÜVENLİK TERMİNALİ');
+    elevScr.draw(['TAHLİYE PROTOKOLÜ', 'BASINÇ: 60 kPa GEREKLİ', '[E] TAHLİYE ASANSÖRÜNÜ ÇAĞIR'], '#ffbb44', '#160d04', 'GÜVENLİK TERMİNALİ');
     const elevPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.36), new THREE.MeshBasicMaterial({ map: elevScr.texture }));
     elevPlane.position.set(1.8, 1.25, -37.14);
     this.scene.add(elevPlane);
@@ -846,13 +1026,21 @@ export class Level {
       enabled: true,
       onUse: () => {
         if (this.elevatorCalled) return;
+        if (!this.campaign.pressureStabilized) {
+          const it = this.interactables.find((i) => i.id === 'elevator_terminal');
+          if (it) it.used = false;
+          this.events.onCampaignNotice?.('Kilitli! Önce batı duvarındaki havalandırma basıncını 60 kPa’ya sabitle.', 3.4);
+          return;
+        }
         this.elevatorCalled = true;
+        this.campaign.elevatorCalled = true;
         this.labExitDoor.setLocked(false);
         elevScr.draw(['TAHLİYE ÇAĞRILDI', 'BATI KAPISI: AÇIK', 'DİKKAT: ÇIĞLIKÇI TESPİTİ!'], '#ff5544', '#180505', 'ALARM AKTİF');
         if (this.labScreamerIdx >= 0) {
           this.infected[this.labScreamerIdx]?.wake(0);
         }
         this.events.onElevatorCalled?.();
+        this.events.onCampaignChanged?.();
       },
     });
 
@@ -882,14 +1070,131 @@ export class Level {
     this.decor(-5.5, -0.05, -1.0, 1.2, 0.1, 6.2, this.mats.floor, false, 0.25);
     this.decor(-5.5, H + 0.05, -1.0, 1.2, 0.1, 6.2, this.mats.concrete, false, 0.25);
 
-    // Batı dış duvar (X = -15.0) ve güney kapama (Z = 2.0)
-    this.solid(-15.0, H / 2, -20.0, T, H, 44.4, this.mats.concreteBlock);
+    // Batı dış duvar (X = -15.0): Z=-29..-27 arası Veri Merkezi Kapısı boşluğu!
+    this.solid(-15.0, H / 2, -12.5, T, H, 29.0, this.mats.concreteBlock);
+    this.solid(-15.0, H / 2, -35.5, T, H, 13.0, this.mats.concreteBlock);
+    this.solid(-15.0, 3.0, -28.0, T, 1.2, 2.0, this.mats.concreteBlock);
     this.solid(-10.0, H / 2, 2.0, 10.4, H, T, this.mats.concreteBlock);
 
-    // Kuzey geçiş duvarı (Z = -42.0): X: -11.5..-8.5 arası açık kemer (Tahliye Holüne çıkar)
+    // Bölüm 6: Veri Merkezi Kapısı (Batı Bakım su/elektrik tehlikesi giderilince açılır)
+    const dcCol = this.world.add([-15.08, 0, -29.0], [-14.92, 2.4, -27.0], 'door');
+    const dcDoor = new Door({ cx: -15.0, cz: -28.0, width: 2.0, height: 2.4, normal: 'x', auto: true, locked: true }, dcCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
+    dcDoor.onMove = (open) => this.events.onDoorMove(new THREE.Vector3(-15.0, 1.2, -28.0), open);
+    this.scene.add(dcDoor.group);
+    this.doors.push(dcDoor);
+    (this as { dataCenterDoor: Door }).dataCenterDoor = dcDoor;
+    this.sign(-14.82, 2.75, -28.0, Math.PI / 2, 'VERİ MERKEZİ →', 'SU/ELEKTRİK TEHLİKESİNİ GİDER', '#0c1820', '#68e8ff', 2.0, 0.44);
+
+    // Bölüm 5: Su Basmış Elektrik Bölümü (Z: -26.2..-20.8) + 2 Çözüm (Suyu Tahliye Et / Elektriği Kes)
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x164452,
+      roughness: 0.14,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.westWaterMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 5.4), waterMat);
+    this.westWaterMesh.rotation.x = -Math.PI / 2;
+    this.westWaterMesh.position.set(-10.5, 0.03, -23.5);
+    this.scene.add(this.westWaterMesh);
+    this.westSparkLight = new THREE.PointLight(0x44d8ff, 3.2, 7.5, 2);
+    this.westSparkLight.position.set(-10.5, 0.65, -23.5);
+    this.scene.add(this.westSparkLight);
+    this.sign(-10.5, 2.3, -26.8, 0, 'DİKKAT: SU BASMIŞ ELEKTRİK', 'SUYU TAHLİYE ET VEYA ELEKTRİĞİ KES', '#241404', '#ffcc33', 2.4, 0.46);
+
+    this.solid(-7.2, 0.55, -29.2, 0.45, 1.1, 0.45, this.mats.steelDark, 'prop');
+    this.interactables.push({
+      id: 'drain_west_water',
+      label: '[E] Suyu Tahliye Et (Alt Yol)',
+      pos: new THREE.Vector3(-7.2, 1.0, -29.0),
+      radius: 2.4,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        if (this.campaign.waterDrained) return;
+        this.campaign.waterDrained = true;
+        if (this.westWaterMesh) this.westWaterMesh.visible = false;
+        if (this.westSparkLight) this.westSparkLight.intensity = 0;
+        this.dataCenterDoor.setLocked(false);
+        this.events.onCampaignNotice?.('Su tahliye edildi! Elektrik tehlikesi bitti, Veri Merkezi kapısı açıldı.', 3.8);
+        this.events.onCampaignChanged?.();
+      },
+    });
+    this.solid(-13.8, 0.55, -29.2, 0.45, 1.1, 0.45, this.mats.steelDark, 'prop');
+    this.interactables.push({
+      id: 'cut_west_power',
+      label: '[E] Batı Elektrik Kesicisini İndir',
+      pos: new THREE.Vector3(-13.8, 1.0, -29.0),
+      radius: 2.4,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        if (this.campaign.westPowerCut) return;
+        this.campaign.westPowerCut = true;
+        if (this.westSparkLight) this.westSparkLight.intensity = 0;
+        this.dataCenterDoor.setLocked(false);
+        this.events.onCampaignNotice?.('Batı elektrik hattı kesildi! Geçiş güvenli, Veri Merkezi kapısı açıldı.', 3.8);
+        this.events.onCampaignChanged?.();
+      },
+    });
+
+    // Kuzey geçiş duvarı (Z = -42.0): X: -11.5..-8.5 arası İhlal Servis Kapısı (breachDoor)
     this.solid(-13.25, H / 2, -42.0, 3.6, H, T, this.mats.concreteBlock);
     this.solid(-7.25, H / 2, -42.0, 2.6, H, T, this.mats.concreteBlock);
     this.solid(-10.0, 3.05, -42.0, 3.0, 1.1, T, this.mats.concreteBlock);
+
+    const brCol = this.world.add([-11.5, 0, -42.08], [-8.5, 2.5, -41.92], 'door');
+    const brDoor = new Door({ cx: -10.0, cz: -42.0, width: 3.0, height: 2.5, normal: 'z', auto: true, locked: true }, brCol, this.mats.steelYellow, this.mats.steelDark, this.mats.hazard);
+    brDoor.onMove = (open) => this.events.onDoorMove(new THREE.Vector3(-10.0, 1.25, -42.0), open);
+    this.scene.add(brDoor.group);
+    this.doors.push(brDoor);
+    (this as { breachDoor: Door }).breachDoor = brDoor;
+
+    // Bölüm 7: Sıkışan Servis Kapısı Manuel Kolu + Bakım Kestirme Geçersiz Kılma Paneli
+    this.solid(-8.0, 0.55, -41.0, 0.45, 1.1, 0.4, this.mats.steelDark, 'prop');
+    this.interactables.push({
+      id: 'clear_breach_door',
+      label: '[E] Sıkışan Tahliye Kapısını Elle Aç',
+      pos: new THREE.Vector3(-8.0, 1.0, -40.8),
+      radius: 2.4,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        if (this.campaign.dataChoice === null) {
+          const it = this.interactables.find((i) => i.id === 'clear_breach_door');
+          if (it) it.used = false;
+          this.events.onCampaignNotice?.('Tahliye kapısı kilitli! Önce Veri Merkezinde tahliye protokolü kararını ver.', 3.6);
+          return;
+        }
+        if (this.campaign.breachCleared) return;
+        this.campaign.breachCleared = true;
+        this.breachDoor.setLocked(false);
+        this.events.onCampaignNotice?.('Sıkışan kapı elle açıldı! Tahliye holüne ilerle.', 3.2);
+        this.events.onCampaignChanged?.();
+      },
+    });
+    this.solid(-13.6, 0.55, -39.2, 0.45, 1.1, 0.4, this.mats.steelDark, 'prop');
+    this.interactables.push({
+      id: 'breach_override',
+      label: '[E] Bakım Kestirme Bypass’ı İle Kapıyı Aç',
+      pos: new THREE.Vector3(-13.6, 1.0, -39.2),
+      radius: 2.4,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        if (this.campaign.dataChoice === null) {
+          const it = this.interactables.find((i) => i.id === 'breach_override');
+          if (it) it.used = false;
+          this.events.onCampaignNotice?.('Bypass pasif! Önce Veri Merkezindeki personel kaydını çözümle.', 3.4);
+          return;
+        }
+        if (this.campaign.breachCleared) return;
+        this.campaign.breachCleared = true;
+        this.breachDoor.setLocked(false);
+        this.events.onCampaignNotice?.('Bakım bypass’ı etkin! Tahliye holü kapısı açıldı.', 3.2);
+        this.events.onCampaignChanged?.();
+      },
+    });
 
     // Borular ve zemin yön çizgileri
     this.pipe(-14.6, 2.8, -41.0, -14.6, 2.8, 1.0, 0.08, this.mats.pipe);
@@ -921,8 +1226,10 @@ export class Level {
       onUse: () => {
         if (this.shortcutOpened) return;
         this.shortcutOpened = true;
+        this.campaign.shortcutOpened = true;
         this.shortcutDoor.setLocked(false);
         this.events.onShortcutOpened?.();
+        this.events.onCampaignChanged?.();
       },
     });
 
@@ -931,6 +1238,163 @@ export class Level {
     this.lamp(-10.0, H - 0.06, -22.0, 0xd8eef8, 4.4, 12, false, false);
     this.lamp(-10.0, H - 0.06, -12.0, 0xffaa44, 4.6, 12, true, false);
     this.lamp(-9.0, H - 0.06, -2.0, 0xffaa44, 4.4, 11, false, false);
+  }
+
+  // ---------- 6B. Bölüm 6: Veri Merkezi (Sunucu Odası & Kontrol Kabini) ----------
+  private buildDataCenter(): void {
+    const H = 3.6, T = 0.25;
+    // Zemin & tavan (X: -23.5..-15.0, Z: -34.0..-22.0)
+    this.decor(-19.25, -0.05, -28.0, 8.7, 0.1, 12.2, this.mats.floor, false, 0.25);
+    this.decor(-19.25, H + 0.05, -28.0, 8.7, 0.1, 12.2, this.mats.concrete, false, 0.25);
+
+    // Dış duvarlar: Batı (X=-23.5), Kuzey (Z=-34.0), Güney (Z=-22.0)
+    this.solid(-23.5, H / 2, -28.0, T, H, 12.4, this.mats.concreteBlock);
+    this.solid(-19.25, H / 2, -34.0, 8.8, H, T, this.mats.concreteBlock);
+    this.solid(-19.25, H / 2, -22.0, 8.8, H, T, this.mats.concreteBlock);
+
+    // Sunucu kabinleri (2 sıra, yanıp sönen LED şeritleri)
+    for (const sx of [-18.0, -21.2]) {
+      for (const sz of [-24.5, -31.5]) {
+        this.solid(sx, 1.25, sz, 1.0, 2.5, 1.5, this.mats.steelDark, 'prop');
+        const led = new THREE.Mesh(
+          new THREE.BoxGeometry(0.06, 1.6, 0.12),
+          new THREE.MeshStandardMaterial({ color: 0x0a2228, emissive: 0x38e8ff, emissiveIntensity: 1.8 }),
+        );
+        led.position.set(sx + 0.52, 1.35, sz);
+        this.scene.add(led);
+      }
+    }
+
+    // Dinamik Personel Vardiya Panosu (Her oynayışta çözülebilir hedef kaydı gösterir!)
+    const target = getTargetPersonnel(this.campaign);
+    this.sign(
+      -23.32,
+      2.05,
+      -26.2,
+      Math.PI / 2,
+      `HATALI YETKİ: ${target.badgeId}`,
+      `VARDİYA: ${target.shift} · ${target.name}`,
+      '#08161e',
+      '#68f0ff',
+      2.2,
+      0.56,
+    );
+    this.sign(
+      -19.25,
+      2.85,
+      -33.82,
+      0,
+      'SEKTÖR-7 VERİ MERKEZİ',
+      'TAHLİYE YETKİ DOĞRULAMA TERMİNALİ',
+      '#08141a',
+      '#66e8ff',
+      2.6,
+      0.48,
+    );
+
+    // Kontrol Kabini Ana Terminali (Tam ekran güvenli terminal açar)
+    this.solid(-22.2, 0.52, -28.6, 1.1, 1.04, 1.6, this.mats.steelDark, 'prop');
+    const dcScr = new ScreenCanvas(512, 256);
+    dcScr.draw(
+      ['VERİ MERKEZİ ANA TERMİNAL', 'PERSONEL YETKİ EŞLEŞTİRME', '[E] TERMİNALİ AÇ'],
+      '#68e8ff',
+      '#06121a',
+      'SEKTÖR-7 SUNUCU',
+    );
+    const dcPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 0.40), new THREE.MeshBasicMaterial({ map: dcScr.texture }));
+    dcPlane.position.set(-21.62, 1.28, -28.6);
+    dcPlane.rotation.y = Math.PI / 2;
+    this.scene.add(dcPlane);
+    this.interactables.push({
+      id: 'datacenter_terminal',
+      label: '[E] Veri Merkezi Terminalini Aç',
+      pos: new THREE.Vector3(-21.5, 1.0, -28.6),
+      radius: 2.5,
+      used: false,
+      enabled: true,
+      onUse: () => {
+        if (!this.campaign.logsFound.includes('datacenter_audit')) this.campaign.logsFound.push('datacenter_audit');
+        const it = this.interactables.find((i) => i.id === 'datacenter_terminal');
+        if (it) it.used = false; // Tekrar incelenebilir
+        this.events.onOpenDataCenterTerminal?.();
+      },
+    });
+
+    // Veri merkezi kaynakları (toparlanma seçeneği)
+    this.addPickup('dc_ammo', '[E] Mühimmat Paketi', -16.8, 0.2, -32.6, 0x88cc44, 0x263820, () => {
+      this.events.onAmmoPickup(24);
+    });
+    this.addPickup('dc_medkit', '[E] İlk Yardım Kiti (+35 Sağlık)', -16.8, 0.2, -23.4, 0x35e082, 0x22382c, () =>
+      this.events.onMedkitPickup(35),
+    );
+
+    this.lamp(-19.2, H - 0.06, -28.0, 0x7ae4ff, 5.2, 13, false, false);
+    this.lamp(-22.0, H - 0.06, -28.0, 0xffaa44, 3.6, 10, false, false);
+  }
+
+  private renderVentScreen(): void {
+    if (!this.ventScreen) return;
+    const p = computeVentPressure(this.campaign);
+    const ok = isPressureSafe(this.campaign);
+    this.ventScreen.draw(
+      [
+        `BASINÇ: ${p} kPa (HEDEF: 60 kPa)`,
+        `VANA A: ${this.campaign.valveA} (+${this.campaign.valveA * 20}) · VANA B: ${this.campaign.valveB} (-${this.campaign.valveB * 10})`,
+        ok ? 'DURUM: GÜVENLİ — ASANSÖR AÇILABİLİR' : 'DURUM: DENGESİZ — VANALARI AYARLA',
+      ],
+      ok ? '#5aff9a' : '#ffbb44',
+      ok ? '#03180c' : '#180f04',
+      'HAVALANDIRMA KONTROL',
+    );
+  }
+
+  private updateVentPuzzle(): void {
+    const ok = isPressureSafe(this.campaign);
+    this.campaign.pressureStabilized = ok;
+    this.renderVentScreen();
+    if (ok) {
+      this.events.onCampaignNotice?.('Havalandırma basıncı 60 kPa! Artık tahliye asansörünü çağırabilirsin.', 3.4);
+    } else {
+      this.events.onCampaignNotice?.(`Basınç: ${computeVentPressure(this.campaign)} kPa (Hedef: 60 kPa)`, 1.8);
+    }
+    this.events.onCampaignChanged?.();
+  }
+
+  /** Veri merkezi kararını uygular ve Bölüm 7 Karantina İhlalini başlatır. */
+  applyDataCenterDecision(choice: Exclude<DataCenterChoice, null>): void {
+    if (this.campaign.dataChoice !== null) return;
+    this.campaign.dataCenterUnlocked = true;
+    this.campaign.dataChoice = choice;
+    this.campaign.breachActive = true;
+    // Bölüm 7: Tahliye geçiş kapısı sıkışır (elle açma veya bakım bypass'ı gerekir)
+    this.breachDoor.setLocked(true);
+    // İhlal düşmanları uzak koridorlardan uyanır (oyuncunun baktığı yerde aniden doğmaz!)
+    for (const idx of this.breachEnemyIndices) {
+      this.infected[idx]?.wake(choice === 'broadcast' ? 0.4 : 1.8);
+    }
+    this.events.onCampaignNotice?.(
+      choice === 'broadcast'
+        ? 'Kanıt dışarı gönderildi! Alarm çalıyor — sıkışan tahliye kapısını aç ve çık!'
+        : 'Sistem yerel olarak kapatıldı! Karantina ihlali — sıkışan tahliye kapısına ilerle.',
+      4.5,
+    );
+    this.events.onCampaignChanged?.();
+  }
+
+  /** Batı Bakım su basmış elektrik bölümü hasar kontrolü (anında öldürmez, uyarılı kademeli hasar). */
+  checkWestHazard(dt: number, x: number, z: number): number {
+    if (isWestHazardCleared(this.campaign)) return 0;
+    const inPool = x >= -14.8 && x <= -6.2 && z >= -26.2 && z <= -20.8;
+    if (!inPool) {
+      this.westHazardCooldown = Math.max(0, this.westHazardCooldown - dt);
+      return 0;
+    }
+    this.westHazardCooldown -= dt;
+    if (this.westHazardCooldown <= 0) {
+      this.westHazardCooldown = 0.85;
+      return 10;
+    }
+    return 0;
   }
 
   // ---------- 7. Tahliye Alanı (İki Çıkış Seçimi + Yağmur + Dışarıdan Süzülen Gün Işığı) ----------
@@ -1002,10 +1466,13 @@ export class Level {
       onUse: () => {
         if (this.loadingDoorOpened) return;
         this.loadingDoorOpened = true;
+        this.campaign.loadingDoorOpened = true;
         this.evacRoute = 'loud';
+        this.campaign.evacRoute = 'loud';
         this.loadingBayDoor.setLocked(false);
         for (const idx of this.evacGuardIndices) this.infected[idx]?.wake(0.1);
         this.events.onEvacDoorOpened?.('loud');
+        this.events.onCampaignChanged?.();
       },
     });
 
@@ -1021,9 +1488,14 @@ export class Level {
       onUse: () => {
         if (this.quietDoorOpened) return;
         this.quietDoorOpened = true;
-        if (!this.loadingDoorOpened) this.evacRoute = 'quiet';
+        this.campaign.quietDoorOpened = true;
+        if (!this.loadingDoorOpened) {
+          this.evacRoute = 'quiet';
+          this.campaign.evacRoute = 'quiet';
+        }
         this.quietBypassDoor.setLocked(false);
         this.events.onEvacDoorOpened?.('quiet');
+        this.events.onCampaignChanged?.();
       },
     });
 
@@ -1060,17 +1532,22 @@ export class Level {
 
   private buildInfected(): void {
     const spawns: [number, number, number, number, InfectedType, string][] = [
-      // Depo (çatlak cam arkası + iki rota)
+      // Bölüm 1: Bakım koridorundaki ilk karşılaşma (güvenli mesafe)
+      [12.8, -8.8, 0, 0, 'slow', 'corridor_first'],
+      // Bölüm 2-3: Depo (çatlak cam arkası + iki rota)
       [-0.4, -7.2, 0, 0, 'slow', 'wh_glass'],         // Cam arkasındaki doktor (ikonik açılış)
       [3.2, -16.8, 0.1, 0, 'heavy', 'wh_main'],       // Ana yükleme koridoru: Dayanıklı
       [-3.5, -13.5, -0.3, 1, 'fast', 'wh_service'],   // Dar servis yolu: Hızlı #1
       [-3.2, -20.5, 0.2, 2, 'fast', 'wh_service'],    // Dar servis yolu: Hızlı #2
-      // Araştırma Kanadı (Çığlıkçı + çığlık kesilmezse uyanacak 2 destek + izole oda)
+      // Bölüm 4: Araştırma Kanadı (Çığlıkçı + çığlık kesilmezse uyanacak 2 destek + izole oda)
       [-1.2, -34.5, 0.4, 2, 'screamer', 'lab_screamer'],
       [-3.8, -39.5, 0.2, 0, 'slow', 'lab_reinforce'],
       [2.4, -31.2, -0.4, 1, 'fast', 'lab_reinforce'],
       [7.4, -36.5, 0.3, 1, 'fast', 'lab_iso'],
-      // Tahliye Yükleme Rampası (yalnızca gürültülü kapı açılınca uyanır)
+      // Bölüm 7: Karantina İhlali (uzak koridorlardan yaklaşır, oyuncu bakarken aniden doğmaz)
+      [-10.2, -36.5, 0.1, 1, 'fast', 'breach'],
+      [-11.8, -14.5, 0.0, 0, 'heavy', 'breach'],
+      // Bölüm 8: Tahliye Yükleme Rampası (yalnızca gürültülü kapı açılınca uyanır)
       [2.6, -50.2, 0.2, 0, 'heavy', 'evac_guard'],
       [-2.2, -50.6, -0.2, 1, 'fast', 'evac_guard'],
     ];
@@ -1078,8 +1555,10 @@ export class Level {
       const inf = new Infected(i, x, z, yaw, v, type);
       this.infected.push(inf);
       this.scene.add(inf.root);
+      if (tag === 'corridor_first') this.corridorEnemyIdx = i;
       if (tag === 'lab_screamer') this.labScreamerIdx = i;
       if (tag === 'lab_reinforce') this.labReinforceIndices.push(i);
+      if (tag === 'breach') this.breachEnemyIndices.push(i);
       if (tag === 'evac_guard') this.evacGuardIndices.push(i);
     });
   }
@@ -1216,8 +1695,8 @@ export class Level {
   }
 
   wakeAllInfected(): void {
-    // Jeneratör açılınca yalnızca depo bölgesindeki ilk enfekteler uyanır (araştırma & tahliye erken uyanmaz)
-    this.infected.slice(0, 4).forEach((inf, i) => inf.wake(i * 0.9));
+    // Jeneratör açılınca yalnızca depo bölgesindeki enfekteler uyanır (araştırma & tahliye erken uyanmaz)
+    this.infected.slice(1, 5).forEach((inf, i) => inf.wake(i * 0.9));
   }
 
   /** Araştırma kanadı çığlıkçısı çığlığını tamamlarsa çevredeki destek düşmanları uyandırır. */
@@ -1227,7 +1706,7 @@ export class Level {
     }
   }
 
-  /** Oyuncu konumuna göre depo girişi ve araştırma çıkışı otomatik kayıtlarını tetikler. */
+  /** Oyuncu konumuna göre depo girişi, araştırma çıkışı ve tahliye öncesi otomatik kayıtlarını tetikler. */
   checkAutoSaveZones(x: number, z: number): void {
     if (this.powerOn && !this.savedCheckpoints.has('warehouse_entry') && x > -6 && x < 6 && z < -5.2 && z > -25) {
       this.savedCheckpoints.add('warehouse_entry');
@@ -1236,6 +1715,10 @@ export class Level {
     if (this.elevatorCalled && !this.savedCheckpoints.has('research_exit') && x < -6.8 && z < -28 && z > -42) {
       this.savedCheckpoints.add('research_exit');
       this.events.onCheckpointReached?.('research_exit');
+    }
+    if (this.campaign.dataChoice !== null && !this.savedCheckpoints.has('pre_evac') && z < -42.5 && z > -48) {
+      this.savedCheckpoints.add('pre_evac');
+      this.events.onCheckpointReached?.('pre_evac');
     }
   }
 
@@ -1250,10 +1733,11 @@ export class Level {
       loadingDoorOpened: this.loadingDoorOpened,
       quietDoorOpened: this.quietDoorOpened,
       usedInteractables: this.interactables.filter((i) => i.used).map((i) => i.id),
+      campaign: { ...this.campaign, logsFound: [...this.campaign.logsFound] },
     };
   }
 
-  /** Kayıt yüklenirken kapıları, ışıkları ve toplanan eşyaları tutarlı biçimde geri yükler. */
+  /** Kayıt yüklenirken kapıları, ışıkları, bulmacaları ve toplanan eşyaları tutarlı biçimde geri yükler. */
   applyWorldState(wd: {
     terminalUsed: boolean;
     powerOn: boolean;
@@ -1263,31 +1747,54 @@ export class Level {
     loadingDoorOpened: boolean;
     quietDoorOpened: boolean;
     usedInteractables: string[];
+    campaign?: CampaignState;
   }): void {
-    this.terminalUsed = wd.terminalUsed;
-    this.powerOn = wd.powerOn;
-    this.logRead = wd.logRead;
-    this.elevatorCalled = wd.elevatorCalled;
-    this.shortcutOpened = wd.shortcutOpened;
-    this.loadingDoorOpened = wd.loadingDoorOpened;
-    this.quietDoorOpened = wd.quietDoorOpened;
+    const restored = sanitizeCampaignState(wd.campaign, wd);
+    Object.assign(this.campaign, restored);
+    this.terminalUsed = this.campaign.terminalUsed;
+    this.powerOn = this.campaign.powerOn;
+    this.logRead = this.campaign.logRead;
+    this.elevatorCalled = this.campaign.elevatorCalled;
+    this.shortcutOpened = this.campaign.shortcutOpened;
+    this.loadingDoorOpened = this.campaign.loadingDoorOpened;
+    this.quietDoorOpened = this.campaign.quietDoorOpened;
+    this.evacRoute = this.campaign.evacRoute;
 
     if (this.powerOn) {
       this.leverPivot.rotation.x = -0.55;
       this.genBeaconMat.emissive.setHex(0x28ff70);
       this.securityDoor.setLocked(false);
       this.setBoomBoxLit(true);
-      this.seqIndex = this.warehouseLamps.length;
-      for (const wl of this.warehouseLamps) {
-        wl.on = true;
-        wl.light.intensity = wl.targetIntensity;
-        wl.fixtureMat.emissiveIntensity = 2.6;
+      if (this.campaign.circuitMode === 'both' || this.campaign.circuitMode === 'lights') {
+        this.seqIndex = this.warehouseLamps.length;
+        for (const wl of this.warehouseLamps) {
+          wl.on = true;
+          wl.light.intensity = wl.targetIntensity;
+          wl.fixtureMat.emissiveIntensity = 2.6;
+        }
       }
       this.savedCheckpoints.add('warehouse_entry');
     }
+    if (this.campaign.freightRerouted) {
+      if (this.freightCrateMesh) this.freightCrateMesh.position.set(3.2, 0.85, -24.7);
+      if (this.freightLampMat) this.freightLampMat.emissive.setHex(0x30ff80);
+      this.researchDoor.setLocked(false);
+    }
+    this.renderVentScreen();
     if (this.elevatorCalled) {
       this.labExitDoor.setLocked(false);
       this.savedCheckpoints.add('research_exit');
+    }
+    if (isWestHazardCleared(this.campaign)) {
+      if (this.campaign.waterDrained && this.westWaterMesh) this.westWaterMesh.visible = false;
+      if (this.westSparkLight) this.westSparkLight.intensity = 0;
+      this.dataCenterDoor.setLocked(false);
+    }
+    if (this.campaign.dataChoice !== null) {
+      this.savedCheckpoints.add('pre_evac');
+    }
+    if (this.campaign.breachCleared) {
+      this.breachDoor.setLocked(false);
     }
     if (this.shortcutOpened) this.shortcutDoor.setLocked(false);
     if (this.loadingDoorOpened) {
@@ -1429,7 +1936,7 @@ export class Level {
   }
 
   inExitZone(x: number, z: number): boolean {
-    if (!this.powerOn || (!this.loadingDoorOpened && !this.quietDoorOpened)) return false;
+    if (!canTriggerVictory(this.campaign)) return false;
     const e = this.exitZone;
     return x >= e.minX && x <= e.maxX && z >= e.minZ && z <= e.maxZ;
   }

@@ -51,8 +51,10 @@ export function saveSettings(s: Settings, storage: Pick<Storage, 'setItem'> | un
   try { storage?.setItem(KEY, JSON.stringify(s)); } catch { /* özel mod vb. */ }
 }
 
-// ---------- 3. Aşama Otomatik Kayıt (Checkpoint) Sistemi ----------
-export type CheckpointId = 'warehouse_entry' | 'research_exit';
+import { CampaignState, sanitizeCampaignState } from '../core/Campaign';
+
+// ---------- 3. Aşama & 8 Bölümlük Otomatik Kayıt (Checkpoint) Sistemi ----------
+export type CheckpointId = 'warehouse_entry' | 'research_exit' | 'pre_evac';
 
 export interface WeaponSaveEntry {
   unlocked: boolean;
@@ -98,6 +100,7 @@ export interface CheckpointSave {
     loadingDoorOpened: boolean;
     quietDoorOpened: boolean;
     usedInteractables: string[];
+    campaign?: CampaignState;
   };
   enemies: EnemySaveEntry[];
 }
@@ -108,7 +111,10 @@ export function sanitizeCheckpoint(raw: unknown): CheckpointSave | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   if (o.version !== 1) return null;
-  const cpId = o.checkpointId === 'warehouse_entry' || o.checkpointId === 'research_exit' ? o.checkpointId : null;
+  const cpId =
+    o.checkpointId === 'warehouse_entry' || o.checkpointId === 'research_exit' || o.checkpointId === 'pre_evac'
+      ? o.checkpointId
+      : null;
   if (!cpId) return null;
 
   const p = (o.player && typeof o.player === 'object' ? o.player : null) as Record<string, unknown> | null;
@@ -170,6 +176,15 @@ export function sanitizeCheckpoint(raw: unknown): CheckpointSave | null {
       usedInteractables: Array.isArray(wd.usedInteractables)
         ? wd.usedInteractables.filter((id): id is string => typeof id === 'string')
         : [],
+      campaign: sanitizeCampaignState(wd.campaign, {
+        terminalUsed: Boolean(wd.terminalUsed),
+        powerOn: Boolean(wd.powerOn),
+        logRead: Boolean(wd.logRead),
+        elevatorCalled: Boolean(wd.elevatorCalled),
+        shortcutOpened: Boolean(wd.shortcutOpened),
+        loadingDoorOpened: Boolean(wd.loadingDoorOpened),
+        quietDoorOpened: Boolean(wd.quietDoorOpened),
+      }),
     },
     enemies,
   };

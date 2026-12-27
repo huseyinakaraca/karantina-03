@@ -71,7 +71,78 @@ describe('Save', () => {
     expect(cp?.player.armor).toBe(25);
     expect(cp?.weapons.slots[2].unlocked).toBe(true);
     expect(cp?.world.usedInteractables).toContain('weapon_smg');
+    expect(cp?.world.campaign?.elevatorCalled).toBe(true);
     expect(loadSettings(mock).bestTime).toBe(120);
     expect(sanitizeCheckpoint({ version: 99 })).toBeNull();
+  });
+
+  it('persists pre_evac checkpoint with full 8-chapter campaign decisions and puzzle state', () => {
+    const store = new Map<string, string>();
+    const mock = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+    };
+    saveCheckpoint({
+      version: 1,
+      checkpointId: 'pre_evac',
+      savedAt: 1700000005000,
+      elapsed: 1240,
+      kills: 8,
+      objective: 'Yükleme kapısını hızla aç veya bakım yolundan sessizce çık.',
+      player: { x: -6.0, z: -45.0, yaw: 0, hp: 64, armor: 15, stamina: 100, flashlightOn: true },
+      weapons: {
+        activeIndex: 1,
+        slots: [
+          { unlocked: true, mag: 12, reserve: 24 },
+          { unlocked: true, mag: 6, reserve: 18 },
+          { unlocked: true, mag: 30, reserve: 60 },
+          { unlocked: true, mag: 20, reserve: 40 },
+        ],
+      },
+      world: {
+        terminalUsed: true,
+        powerOn: true,
+        logRead: true,
+        elevatorCalled: true,
+        shortcutOpened: true,
+        loadingDoorOpened: false,
+        quietDoorOpened: false,
+        usedInteractables: ['terminal', 'spare_fuse', 'freight_panel'],
+        campaign: {
+          terminalUsed: true,
+          circuitMode: 'both',
+          fusePicked: true,
+          fuseInstalled: true,
+          powerOn: true,
+          forkliftBypassOpened: false,
+          freightRerouted: true,
+          valveA: 2,
+          valveB: 2,
+          pressureStabilized: true,
+          logRead: true,
+          elevatorCalled: true,
+          waterDrained: true,
+          westPowerCut: false,
+          shortcutOpened: true,
+          targetPersonnelIdx: 3,
+          dataCenterUnlocked: true,
+          dataChoice: 'broadcast',
+          breachActive: true,
+          breachCleared: true,
+          loadingDoorOpened: false,
+          quietDoorOpened: false,
+          evacRoute: 'quiet',
+          logsFound: ['shift_log', 'quarantine_log', 'datacenter_audit'],
+        },
+      },
+      enemies: [],
+    }, mock);
+
+    const cp = loadCheckpoint(mock);
+    expect(cp?.checkpointId).toBe('pre_evac');
+    expect(cp?.world.campaign?.dataChoice).toBe('broadcast');
+    expect(cp?.world.campaign?.targetPersonnelIdx).toBe(3);
+    expect(cp?.world.campaign?.pressureStabilized).toBe(true);
+    expect(cp?.world.campaign?.logsFound).toHaveLength(3);
   });
 });

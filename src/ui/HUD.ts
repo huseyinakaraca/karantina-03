@@ -1,6 +1,7 @@
 import type { Settings } from '../save/Save';
+import { DataCenterChoice, PERSONNEL_POOL, PersonnelMatch } from '../core/Campaign';
 
-export type ScreenMode = 'loading' | 'menu' | 'playing' | 'paused' | 'dead' | 'victory';
+export type ScreenMode = 'loading' | 'menu' | 'playing' | 'paused' | 'terminal' | 'dead' | 'victory';
 
 export interface HudState {
   hp: number;
@@ -31,6 +32,8 @@ export interface HudCallbacks {
   onRestart(): void;
   onMenu(): void;
   onSettingsChange(s: Settings): void;
+  onDataChoice?(choice: Exclude<DataCenterChoice, null>): void;
+  onTerminalClose?(): void;
 }
 
 export class HUD {
@@ -69,6 +72,11 @@ export class HUD {
   private controlsEl!: HTMLElement;
   private deadEl!: HTMLElement;
   private victoryEl!: HTMLElement;
+  private terminalEl!: HTMLElement;
+  private termStepEl!: HTMLElement;
+  private termRecordsEl!: HTMLElement;
+  private termChoicesEl!: HTMLElement;
+  private termStatusEl!: HTMLElement;
   private deadStats!: HTMLElement;
   private victoryStats!: HTMLElement;
 
@@ -160,7 +168,7 @@ export class HUD {
         <div class="panel">
           <div class="tag">DURAKLATILDI</div>
           <h2>SEKTÖR-7</h2>
-          <p class="desc" id="pause-lock-notice" style="display:none;color:#ffb84d;margin-bottom:12px">Fare kilidi etkinleştirilemedi. Devam etmek için aşağıdaki düğmeye tıkla.</p>
+          <p class="desc" id="pause-lock-notice" style="display:none;color:#ffb84d;margin-bottom:12px">Oyunu ayrı bir Chrome penceresinde aç: http://127.0.0.1:5188/</p>
           <div class="btn-col">
             <button class="btn primary" id="btn-resume">Devam Et</button>
             <button class="btn" id="btn-pause-settings">Ayarlar</button>
@@ -247,6 +255,26 @@ export class HUD {
         </div>
       </div>
 
+      <div class="overlay" id="scr-terminal">
+        <div class="panel" style="max-width:560px;text-align:left;border-top-color:#68e8ff">
+          <div class="tag" style="color:#68e8ff">SEKTÖR-7 · VERİ MERKEZİ TERMİNALİ</div>
+          <h2 style="margin-bottom:6px">TAHLİYE YETKİ DOĞRULAMA</h2>
+          <p class="desc" id="term-step" style="margin-bottom:10px">Sunucu odasındaki vardiya panosuna göre hatalı tahliye yetkisini seç.</p>
+          <div class="btn-col" id="term-records" style="margin-bottom:10px"></div>
+          <div id="term-choices" style="display:none;margin-bottom:12px">
+            <p class="desc" style="color:#ffcf66;margin-bottom:8px">Hatalı yetki doğrulandı: Tahliye sistemi enfekte personeli sağlıklı işaretliyor. Nihai kararını ver:</p>
+            <div class="btn-col">
+              <button class="btn primary" id="btn-dc-broadcast">Kanıtı Dışarı Gönder (Alarm Riski)</button>
+              <button class="btn" id="btn-dc-shutdown">Tahliye Sistemini Yerel Kapat (Sessiz)</button>
+            </div>
+          </div>
+          <p class="desc" id="term-status" style="color:#68e8ff;min-height:18px;margin-bottom:10px"></p>
+          <div class="btn-col">
+            <button class="btn" id="btn-term-close">Terminali Kapat (Oyuna Dön)</button>
+          </div>
+        </div>
+      </div>
+
       <div class="overlay" id="scr-victory">
         <div class="panel" style="border-top-color: var(--ok)">
           <div class="tag" style="color: var(--ok)">TAHLİYE TAMAMLANDI</div>
@@ -296,8 +324,17 @@ export class HUD {
     this.controlsEl = q('#scr-controls');
     this.deadEl = q('#scr-dead');
     this.victoryEl = q('#scr-victory');
+    this.terminalEl = q('#scr-terminal');
+    this.termStepEl = q('#term-step');
+    this.termRecordsEl = q('#term-records');
+    this.termChoicesEl = q('#term-choices');
+    this.termStatusEl = q('#term-status');
     this.deadStats = q('#dead-stats');
     this.victoryStats = q('#victory-stats');
+
+    q('#btn-dc-broadcast').onclick = () => this.cb.onDataChoice?.('broadcast');
+    q('#btn-dc-shutdown').onclick = () => this.cb.onDataChoice?.('shutdown');
+    q('#btn-term-close').onclick = () => this.cb.onTerminalClose?.();
 
     q('#btn-play').onclick = () => this.cb.onStart();
     this.menuContinueBtn.onclick = () => this.cb.onContinue?.();
@@ -354,7 +391,7 @@ export class HUD {
   }
 
   private hideAllOverlays(): void {
-    [this.loadingEl, this.menuEl, this.pauseEl, this.settingsEl, this.controlsEl, this.deadEl, this.victoryEl].forEach((el) => el.classList.remove('active'));
+    [this.loadingEl, this.menuEl, this.pauseEl, this.terminalEl, this.settingsEl, this.controlsEl, this.deadEl, this.victoryEl].forEach((el) => el.classList.remove('active'));
   }
 
   setLoadingStage(text: string): void {
@@ -375,7 +412,7 @@ export class HUD {
 
   setLockRetryPrompt(show: boolean): void {
     this.pauseLockNotice.style.display = show ? '' : 'none';
-    this.pauseResumeBtn.textContent = show ? 'Oyuna dönmek için tıkla' : 'Devam Et';
+    this.pauseResumeBtn.textContent = 'Devam Et';
   }
 
   setMode(mode: ScreenMode): void {
@@ -384,8 +421,41 @@ export class HUD {
     if (mode === 'loading') this.loadingEl.classList.add('active');
     else if (mode === 'menu') this.menuEl.classList.add('active');
     else if (mode === 'paused') this.pauseEl.classList.add('active');
+    else if (mode === 'terminal') this.terminalEl.classList.add('active');
     else if (mode === 'dead') this.deadEl.classList.add('active');
     else if (mode === 'victory') this.victoryEl.classList.add('active');
+  }
+
+  openDataCenterTerminal(target: PersonnelMatch, currentChoice: DataCenterChoice): void {
+    this.termStatusEl.textContent = '';
+    this.termRecordsEl.innerHTML = '';
+    if (currentChoice !== null) {
+      this.termStepEl.textContent = 'Veri merkezi kararı zaten kaydedildi.';
+      this.termChoicesEl.style.display = 'none';
+      this.termStatusEl.textContent =
+        currentChoice === 'broadcast'
+          ? 'Seçilen protokol: Kanıt dış merkeze iletildi (Alarm aktif).'
+          : 'Seçilen protokol: Tahliye sistemi yerel olarak kapatıldı.';
+      return;
+    }
+    this.termStepEl.textContent = `Sunucu panosundaki hatalı yetki kaydını seç (Personel No ve Vardiya eşleştir):`;
+    this.termChoicesEl.style.display = 'none';
+    for (const rec of PERSONNEL_POOL) {
+      const btn = document.createElement('button');
+      btn.className = 'btn';
+      btn.textContent = `${rec.badgeId} · ${rec.shift} · ${rec.name}`;
+      btn.onclick = () => {
+        if (rec.badgeId === target.badgeId) {
+          this.termStatusEl.textContent = `Doğrulandı: ${rec.badgeId} (${rec.shift}) hatalı yetki kaynağı.`;
+          this.termChoicesEl.style.display = '';
+          this.termRecordsEl.style.display = 'none';
+        } else {
+          this.termStatusEl.textContent = `${rec.badgeId} temiz görünüyor — sunucu odasındaki vardiya panosunu kontrol et.`;
+        }
+      };
+      this.termRecordsEl.appendChild(btn);
+    }
+    this.termRecordsEl.style.display = '';
   }
 
   setHasCheckpoint(has: boolean, label?: string): void {
@@ -397,18 +467,29 @@ export class HUD {
     }
   }
 
-  setVictoryRoute(route: 'loud' | 'quiet'): void {
+  setVictoryRoute(route: 'loud' | 'quiet', customDesc?: string): void {
     this.victoryDesc.textContent =
-      route === 'loud'
+      customDesc ??
+      (route === 'loud'
         ? 'Yükleme kapısı hızla açıldı ve alarm altında tahliye rampasından yağmura çıkıldı.'
-        : 'Uzun bakım geçidinden sessizce dolaşılarak alarm tetiklenmeden tahliye alanına ulaşıldı.';
+        : 'Uzun bakım geçidinden sessizce dolaşılarak alarm tetiklenmeden tahliye alanına ulaşıldı.');
   }
 
-  showStats(mode: 'dead' | 'victory', elapsed: number, kills: number, total: number, bestTime: number | null): void {
+  showStats(
+    mode: 'dead' | 'victory',
+    elapsed: number,
+    kills: number,
+    total: number,
+    bestTime: number | null,
+    extra?: { logsFound?: number; routeLabel?: string; decisionLabel?: string },
+  ): void {
     const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     const html = `
       <span class="k">Süre</span><span class="v">${fmt(elapsed)}</span>
       <span class="k">Etkisizleştirilen</span><span class="v">${kills} / ${total}</span>
+      ${extra?.logsFound !== undefined ? `<span class="k">Bulunan Kayıtlar</span><span class="v">${extra.logsFound}</span>` : ''}
+      ${extra?.routeLabel ? `<span class="k">Tahliye Rotası</span><span class="v">${extra.routeLabel}</span>` : ''}
+      ${extra?.decisionLabel ? `<span class="k">Veri Merkezi Kararı</span><span class="v">${extra.decisionLabel}</span>` : ''}
       ${bestTime !== null ? `<span class="k">En İyi Süre</span><span class="v">${fmt(bestTime)}</span>` : ''}
     `;
     (mode === 'dead' ? this.deadStats : this.victoryStats).innerHTML = html;

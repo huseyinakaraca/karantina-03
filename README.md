@@ -10,7 +10,7 @@ Terk edilmiş bir araştırma tesisinde geçen, TypeScript, Three.js (WebGL 2), 
 - [ ] Oyuncu hareketleri, dört silah ve geri tepme *(otomatik testler geçti; fiziksel fare oynanış hissi manuel test bekliyor)*
 - [x] Silah, eldiven ve fener ışığının görsel iyileştirmeleri
 - [x] Dört enfektenin görünümü ve animasyonları
-- [ ] Tam tesis haritası, hikâye ve iki tahliye rotası *(iki rota doğrulandı; 15–25 dk ilk oynayış süresi gerçek oyuncuyla ölçülmedi)*
+- [ ] Tam tesis haritası, hikâye ve iki tahliye rotası *(8 bölümlük senaryo ve iki tahliye rotası oynanabilir; 45 dk ilk oynayış süresi gerçek oyuncuyla doğrulanmadı)*
 - [x] Kaynak dengesi, kontrol noktaları ve Devam Et
 - [ ] Çevre, ses, HUD ve grafik ayarları *(üç grafik profili eklendi; çevre detayları, ses dengesi ve HUD cilası bekleniyor)*
 - [x] Performans ve indirme boyutu optimizasyonu *(soğuk açılış yükleme ekranı ve `compileAsync` eklendi; 60 sn oynanış `143,3 FPS`, `>100 ms` donma `0`)*
@@ -19,7 +19,17 @@ Terk edilmiş bir araştırma tesisinde geçen, TypeScript, Three.js (WebGL 2), 
 - [ ] Yayındaki sürümün masaüstü tarayıcı testi
 - [ ] v1.0.0 final sürümü ve portföy sunumu *(kullanıcı onayı bekleniyor)*
 
-**Sıradaki iş:** 4. aşamanın devamı olarak endüstriyel çevre detaylarını, silah/ortam ses dengesini ve sade HUD okunabilirliğini cilalamak — ayrıntılar için [ROADMAP.md](ROADMAP.md).
+**Sıradaki iş:** 8 bölümlük senaryonun gerçek oyuncuyla süre/zorluk dengesini test etmek ve `S7_HandRig_L` parmak fişek yükleme animasyonunu tamamlamak — ayrıntılar için [ROADMAP.md](ROADMAP.md) ve [docs/mission-design.md](docs/mission-design.md).
+
+## 8 Bölümlük Senaryo Durumu (`feat/campaign-45min`)
+1. **Sessiz Vardiya (4 dk hedef):** Oynanabilir
+2. **Yedek Güç (5 dk hedef):** Oynanabilir *(çift devre + yedek sigorta)*
+3. **Yükleme Deposu (6 dk hedef):** Oynanabilir *(iki rota + yük yönlendirme + isteğe bağlı S7 pompalı)*
+4. **Karantina Laboratuvarı (7 dk hedef):** Oynanabilir *(60 kPa havalandırma bulmacası + çığlıkçı + kayıt)*
+5. **Batı Bakım Katı (6 dk hedef):** Oynanabilir *(su basmış elektrik tehlikesi 2 çözüm + başlangıç kestirmesi)*
+6. **Veri Merkezi (6 dk hedef):** Oynanabilir *(dinamik personel eşleştirme + güvenli terminal + final kararı)*
+7. **Karantina İhlali (6 dk hedef):** Oynanabilir *(taslak dengeleme açık — sıkışan kapı / bypass + ihlal düşmanları)*
+8. **Son Tahliye (5 dk hedef):** Oynanabilir *(gürültülü/sessiz iki çıkış + erken zafer koruması + karar özeti)*
 
 ## Geliştirme Durumu
 - **1. Aşama (Tamamlandı):** Oynanabilir 3–5 dakikalık başlangıç bölümü (güvenlik noktası, çatlak camlı gözlem alanı, terminal, bakım geçidi, jeneratör odası ve sıralı aydınlatmalı karanlık depo), çarpışma/A* yol bulma, Pointer Lock, Türkçe menü/HUD ve Web Audio sentez motoru.

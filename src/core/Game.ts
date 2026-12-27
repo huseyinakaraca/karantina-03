@@ -16,6 +16,13 @@ import {
 } from '../save/Save';
 import { Infected, WorldCtx } from '../enemies/Infected';
 import { isInfectedGlbLoaded, preloadInfectedModel, setLegacyDoctorMode } from '../enemies/InfectedModelLoader';
+import {
+  DataCenterChoice,
+  getCurrentChapter,
+  getEndingSummary,
+  getShortObjective,
+  getTargetPersonnel,
+} from './Campaign';
 
 const FIXED_DT = 1 / 60;
 type ActiveWorld = Level | TestArena | LookdevEvac;
@@ -115,6 +122,8 @@ export class Game {
       onRestart: () => this.restartGame(),
       onMenu: () => this.goToMenu(),
       onSettingsChange: (s) => this.applySettings(s),
+      onDataChoice: (choice) => this.handleDataCenterChoice(choice),
+      onTerminalClose: () => this.closeDataCenterTerminal(),
     });
     this.syncCheckpointButtons();
 
@@ -284,6 +293,18 @@ export class Game {
       onCheckpointReached: (cpId) => {
         this.saveCurrentCheckpoint(cpId);
       },
+      onCampaignNotice: (msg, dur) => {
+        this.audio.beep(true);
+        this.hud.toast(msg, dur ?? 3.4);
+      },
+      onOpenDataCenterTerminal: () => {
+        this.openDataCenterTerminal();
+      },
+      onCampaignChanged: () => {
+        if (this.level instanceof Level) {
+          this.objective = getShortObjective(this.level.campaign);
+        }
+      },
     };
 
     if (this.isLookdev) {
@@ -391,17 +412,20 @@ export class Game {
 
   private syncCheckpointButtons(): void {
     const cp = loadCheckpoint();
-    const label = cp?.checkpointId === 'research_exit' ? 'Araştırma Çıkışı' : cp ? 'Depo Girişi' : undefined;
+    const label =
+      cp?.checkpointId === 'pre_evac'
+        ? 'Tahliye Öncesi'
+        : cp?.checkpointId === 'research_exit'
+          ? 'Araştırma Çıkışı'
+          : cp
+            ? 'Depo Girişi'
+            : undefined;
     this.hud.setHasCheckpoint(Boolean(cp), label);
   }
 
   private saveCurrentCheckpoint(checkpointId: CheckpointId): void {
     if (this.isArena || !(this.level instanceof Level)) return;
-    if (checkpointId === 'warehouse_entry') {
-      this.objective = 'Depodan geçerek Araştırma Kanadına ulaş';
-    } else if (checkpointId === 'research_exit') {
-      this.objective = 'Tahliye alanına ulaş ve çıkış rotasını seç';
-    }
+    this.objective = getShortObjective(this.level.campaign);
     const cp: CheckpointSave = {
       version: 1,
       checkpointId,
@@ -517,6 +541,8 @@ export class Game {
       } else {
         this.renderer.compile(this.level.scene, this.camera);
       }
+      // İlk silah alımında doku/VBO yükleme takılmasını önlemek için yükleme ekranında 1 ısınma karesi çiz
+      this.renderer.render(this.level.scene, this.camera);
     } finally {
       this.weaponView?.setAllVisibleForPrecompile(false);
       this.flashlight.intensity = prevInt;
@@ -551,12 +577,45 @@ export class Game {
   }
 
   pauseGame(lockFailed = false): void {
+    this.input.clearAll();
     this.mode = 'paused';
     this.lockWanted = false;
-    this.input.clearAll();
     this.input.unlock();
     this.hud.setLockRetryPrompt(lockFailed);
     this.hud.setMode('paused');
+  }
+
+  private openDataCenterTerminal(): void {
+    if (!(this.level instanceof Level)) return;
+    this.mode = 'terminal';
+    this.lockWanted = false;
+    this.input.clearAll();
+    this.input.unlock();
+    this.audio.beep(true);
+    this.hud.openDataCenterTerminal(getTargetPersonnel(this.level.campaign), this.level.campaign.dataChoice);
+    this.hud.setMode('terminal');
+  }
+
+  private handleDataCenterChoice(choice: Exclude<DataCenterChoice, null>): void {
+    if (!(this.level instanceof Level)) return;
+    this.level.applyDataCenterDecision(choice);
+    if (choice === 'broadcast') {
+      this.audio.alarm({ x: -19.2, y: 2.5, z: -28.0 });
+    } else {
+      this.audio.beep(true);
+    }
+    this.objective = getShortObjective(this.level.campaign);
+    this.closeDataCenterTerminal();
+  }
+
+  private closeDataCenterTerminal(): void {
+    if (this.mode !== 'terminal') return;
+    this.input.lock();
+    this.input.clearAll();
+    this.mode = 'playing';
+    this.lockWanted = true;
+    this.hud.setLockRetryPrompt(false);
+    this.hud.setMode('playing');
   }
 
   restartGame(): void {
@@ -650,9 +709,20 @@ export class Game {
       this.hud.hitmarker(critAny);
     }
 
-    // Silah sesi yakındaki enfekteleri uyandırır
+    // Silah sesi yakındaki enfekteleri uyandırır (duvar arkasından uzak odaları erken uyandırmaz)
+    const maxHear = spec.id === 'shotgun' ? 16 : 12;
     for (const inf of this.level.infected) {
-      if (inf.state === 'dormant' && Math.hypot(inf.body.x - ox, inf.body.z - oz) < (spec.id === 'shotgun' ? 18 : 13)) {
+      if (inf.state !== 'dormant') continue;
+      const dx = inf.body.x - ox, dz = inf.body.z - oz;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxHear) continue;
+      const blocked = this.level.world.raycast(
+        ox, oy, oz,
+        dx / Math.max(0.01, dist), 0, dz / Math.max(0.01, dist),
+        dist - 0.35,
+        ['wall', 'door'],
+      );
+      if (!blocked || dist < 7.5) {
         inf.wake(0.35);
       }
     }
@@ -708,10 +778,27 @@ export class Game {
   private findNearestInteractable() {
     let best: typeof this.level.interactables[number] | null = null;
     let bestD = Infinity;
+    const ox = this.player.x;
+    const oy = this.player.eyeY;
+    const oz = this.player.z;
     for (const it of this.level.interactables) {
       if (!it.enabled || it.used) continue;
-      const d = Math.hypot(it.pos.x - this.player.x, it.pos.z - this.player.z);
+      const d = Math.hypot(it.pos.x - ox, it.pos.z - oz);
       if (d <= it.radius && d < bestD) {
+        // Duvar veya kapalı kapı arkasından etkileşimi engelle (görüş hattı kontrolü)
+        const dx = it.pos.x - ox;
+        const dy = it.pos.y - oy;
+        const dz = it.pos.z - oz;
+        const len = Math.hypot(dx, dy, dz);
+        if (len > 0.25) {
+          const hit = this.level.world.raycast(
+            ox, oy, oz,
+            dx / len, dy / len, dz / len,
+            len - 0.22,
+            ['wall', 'door', 'glass'],
+          );
+          if (hit) continue;
+        }
         best = it; bestD = d;
       }
     }
@@ -794,6 +881,11 @@ export class Game {
 
     if (this.player.alive && this.level instanceof Level) {
       this.level.checkAutoSaveZones(this.player.x, this.player.z);
+      const hazDmg = this.level.checkWestHazard(dt, this.player.x, this.player.z);
+      if (hazDmg > 0) {
+        this.makeWorldCtx().damagePlayer(hazDmg, { x: this.player.x, z: this.player.z });
+        this.hud.toast('Elektrikli su! Suyu tahliye et veya batı elektrik kesicisini indir!', 2.2);
+      }
     }
 
     const fwd = this.player.getForward();
@@ -805,12 +897,21 @@ export class Game {
       this.lockWanted = false;
       this.input.clearAll();
       this.input.unlock();
-      if (this.level instanceof Level) this.hud.setVictoryRoute(this.level.evacRoute);
+      let extra: { logsFound?: number; routeLabel?: string; decisionLabel?: string } | undefined;
+      if (this.level instanceof Level) {
+        const c = this.level.campaign;
+        this.hud.setVictoryRoute(this.level.evacRoute, getEndingSummary(c));
+        extra = {
+          logsFound: c.logsFound.length,
+          routeLabel: c.evacRoute === 'loud' ? 'Yükleme Rampası (Gürültülü)' : 'Bakım Hattı (Sessiz)',
+          decisionLabel: c.dataChoice === 'broadcast' ? 'Kanıt Gönderildi' : 'Sistem Yerel Kapatıldı',
+        };
+      }
       if (this.settings.bestTime === null || this.elapsed < this.settings.bestTime) {
         this.settings.bestTime = this.elapsed;
         saveSettings(this.settings);
       }
-      this.hud.showStats('victory', this.elapsed, this.kills, this.level.infected.length, this.settings.bestTime);
+      this.hud.showStats('victory', this.elapsed, this.kills, this.level.infected.length, this.settings.bestTime, extra);
       this.hud.setMode('victory');
     }
   }
@@ -857,6 +958,7 @@ export class Game {
     if (this.input.hit('Escape')) {
       if (this.mode === 'playing') this.pauseGame();
       else if (this.mode === 'paused') this.resumeGame();
+      else if (this.mode === 'terminal') this.closeDataCenterTerminal();
     }
 
     if (this.mode === 'loading' || !this.level) {
@@ -987,6 +1089,8 @@ export class Game {
           activeWeapon: w.spec.id,
           unlockedWeapons: [...this.weapons.unlocked],
           evacRoute: this.level instanceof Level ? this.level.evacRoute : null,
+          chapter: this.level instanceof Level ? getCurrentChapter(this.level.campaign) : 0,
+          campaign: this.level instanceof Level ? { ...this.level.campaign } : null,
           hasCheckpoint: Boolean(loadCheckpoint()),
           checkpointId: loadCheckpoint()?.checkpointId ?? null,
           ammo: { mag: w.mag, reserve: w.reserve, reloading: w.reloading },
@@ -1056,6 +1160,39 @@ export class Game {
         heat: Number(this.recoil.heat.toFixed(3)),
       }),
       reloadWeapon: () => this.weapons.tryReload(),
+      chooseDataCenter: (choice: 'broadcast' | 'shutdown') => {
+        if (!import.meta.env.DEV) return false;
+        this.handleDataCenterChoice(choice);
+        return true;
+      },
+      jumpChapter: (ch: number) => {
+        if (!import.meta.env.DEV || !(this.level instanceof Level)) return false;
+        const c = this.level.campaign;
+        if (ch >= 2) { c.terminalUsed = true; this.level.terminalUsed = true; }
+        if (ch >= 3) { c.fusePicked = true; c.fuseInstalled = true; c.circuitMode = 'both'; c.powerOn = true; this.level.powerOn = true; }
+        if (ch >= 4) { c.freightRerouted = true; }
+        if (ch >= 5) { c.valveA = 2; c.valveB = 2; c.pressureStabilized = true; c.logRead = true; c.elevatorCalled = true; this.level.elevatorCalled = true; }
+        if (ch >= 6) { c.waterDrained = true; }
+        if (ch >= 7) { c.dataChoice = 'shutdown'; c.dataCenterUnlocked = true; c.breachActive = true; }
+        if (ch >= 8) { c.breachCleared = true; }
+        this.level.applyWorldState(this.level.getWorldState());
+        this.objective = getShortObjective(this.level.campaign);
+        const spots: Record<number, [number, number, number]> = {
+          1: [0, 2.2, 0],
+          2: [13.0, -11.5, 0],
+          3: [0.0, -7.0, 0],
+          4: [0.0, -28.0, 0],
+          5: [-10.0, -30.5, Math.PI],
+          6: [-19.2, -28.0, Math.PI / 2],
+          7: [-10.0, -39.5, 0],
+          8: [-6.0, -45.0, 0],
+        };
+        const sp = spots[Math.max(1, Math.min(8, Math.floor(ch)))] ?? spots[1];
+        this.player.body.x = sp[0];
+        this.player.body.z = sp[1];
+        this.player.yaw = sp[2];
+        return true;
+      },
       fire: () => {
         const ok = this.weapons.tryFire();
         if (ok) {

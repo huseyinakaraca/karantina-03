@@ -26,17 +26,26 @@ export class AudioEngine {
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
     this.master.connect(comp); comp.connect(ctx.destination);
     this.sfx = ctx.createGain(); this.sfx.connect(this.master);
-    // gürültü tamponu
-    this.noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    // gürültü tamponu (hızlı LCG PRNG, 1 sn — ilk tıklamada takılma yapmaz)
+    let seed = 0x517cc1b7;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return (seed / 2147483648) - 1;
+    };
+    this.noiseBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 1.0), ctx.sampleRate);
     const d = this.noiseBuf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    // basit yankı (üretilen dürtü yanıtı)
+    for (let i = 0; i < d.length; i++) d[i] = rnd();
+    // hafif yankı (0.85 sn dürtü yanıtı, Math.pow yerine hızlı kübik sönüm)
     const conv = ctx.createConvolver();
-    const len = Math.floor(ctx.sampleRate * 1.6);
+    const len = Math.floor(ctx.sampleRate * 0.85);
     const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    const invLen = 1 / len;
     for (let c = 0; c < 2; c++) {
       const ch = ir.getChannelData(c);
-      for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+      for (let i = 0; i < len; i++) {
+        const dec = 1 - i * invLen;
+        ch[i] = rnd() * dec * dec * dec;
+      }
     }
     conv.buffer = ir;
     this.reverbSend = ctx.createGain(); this.reverbSend.gain.value = 0.35;

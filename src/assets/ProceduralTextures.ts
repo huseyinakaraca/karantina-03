@@ -285,16 +285,26 @@ export function loadSvgIcon(url: string): Promise<HTMLImageElement | null> {
   });
 }
 
-/** Terminal/monitör ekranı: tarama çizgili metin ve renkli SVG ikon desteği. */
+/** Terminal/monitör ekranı: tarama çizgili metin ve renkli SVG ikon desteği (mipmap kapalı, önbellekli). */
 export class ScreenCanvas {
   readonly canvas: HTMLCanvasElement;
   readonly texture: THREE.CanvasTexture;
   private ctx: CanvasRenderingContext2D;
+  private lastKey = '';
+  private static iconScratch: HTMLCanvasElement | null = null;
+  private static iconScratchCtx: CanvasRenderingContext2D | null = null;
+
   constructor(w = 512, h = 320) {
     const [c, ctx] = canvas(w); c.width = w; c.height = h; this.canvas = c; this.ctx = ctx;
-    this.texture = new THREE.CanvasTexture(c); this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture = new THREE.CanvasTexture(c);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture.generateMipmaps = false;
+    this.texture.minFilter = THREE.LinearFilter;
   }
   draw(lines: string[], color = '#6dffb0', bg = '#031208', title?: string): void {
+    const key = `d|${title ?? ''}|${color}|${bg}|${lines.join('\n')}`;
+    if (key === this.lastKey) return;
+    this.lastKey = key;
     const { ctx, canvas: c } = this;
     ctx.fillStyle = bg; ctx.fillRect(0, 0, c.width, c.height);
     ctx.fillStyle = color; ctx.font = '600 22px "Courier New", monospace'; ctx.textBaseline = 'top';
@@ -306,6 +316,9 @@ export class ScreenCanvas {
     this.texture.needsUpdate = true;
   }
   drawStatus(title: string, titleColor: string, bg: string, rows: ScreenIconItem[], footerLines: string[], footerColor: string): void {
+    const key = `s|${title}|${titleColor}|${bg}|${rows.map((r) => `${r.img ? 1 : 0}:${r.color}:${r.text}`).join('|')}|${footerLines.join('\n')}|${footerColor}`;
+    if (key === this.lastKey) return;
+    this.lastKey = key;
     const { ctx, canvas: c } = this;
     ctx.fillStyle = bg; ctx.fillRect(0, 0, c.width, c.height);
     // Üst başlık çubuğu
@@ -349,10 +362,17 @@ export class ScreenCanvas {
     this.texture.needsUpdate = true;
   }
   private drawTintedIcon(img: HTMLImageElement, x: number, y: number, size: number, color: string): void {
-    const off = document.createElement('canvas');
-    off.width = off.height = size;
-    const octx = off.getContext('2d');
+    if (!ScreenCanvas.iconScratch) {
+      ScreenCanvas.iconScratch = document.createElement('canvas');
+      ScreenCanvas.iconScratch.width = ScreenCanvas.iconScratch.height = size;
+      ScreenCanvas.iconScratchCtx = ScreenCanvas.iconScratch.getContext('2d');
+    }
+    const off = ScreenCanvas.iconScratch;
+    const octx = ScreenCanvas.iconScratchCtx;
     if (!octx) return;
+    if (off.width !== size || off.height !== size) { off.width = off.height = size; }
+    octx.globalCompositeOperation = 'source-over';
+    octx.clearRect(0, 0, size, size);
     octx.drawImage(img, 0, 0, size, size);
     octx.globalCompositeOperation = 'source-in';
     octx.fillStyle = color;

@@ -161,13 +161,18 @@ html, body {
 .hud-ammo .status { font-size: 11px; color: var(--accent); margin-top: 4px; min-height: 14px; letter-spacing: 0.08em; }
 
 .hud-perf {
-  position: absolute; top: 18px; right: 22px;
-  padding: 6px 10px; background: rgba(0,0,0,0.65);
-  border: 1px solid rgba(255,255,255,0.14);
-  font: 11px/1.45 "Courier New", monospace; color: #8fe8be;
-  display: none; white-space: pre;
+  position: fixed; top: 54px; right: 24px;
+  padding: 7px 10px; background: rgba(6, 11, 13, 0.82);
+  border: 1px solid rgba(98, 148, 142, 0.35);
+  font: 11px/1.4 "Courier New", monospace; color: #8fe8be;
+  display: none; white-space: pre; min-width: 220px;
 }
 .hud-perf.show { display: block; }
+.hud-perf-graph {
+  display: block; margin-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-top: 4px; width: 196px; height: 32px;
+}
 
 .hud-keys-hint {
   position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%);
@@ -243,11 +248,60 @@ button.btn.danger { border-left-color: var(--danger); }
 
 .setting-row {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 14px; margin-bottom: 14px; font-size: 13px;
+  gap: 12px; margin-bottom: 10px; font-size: 13px;
 }
 .setting-row label { color: var(--text); flex: 1; }
-.setting-row input[type="range"] { width: 140px; accent-color: var(--accent); }
-.setting-row .val { width: 42px; text-align: right; color: var(--accent); font-variant-numeric: tabular-nums; font-size: 12px; }
+.setting-row input[type="range"] { width: 150px; accent-color: var(--accent); }
+.setting-row select {
+  background: #0f181c; color: #e4ecee;
+  border: 1px solid rgba(130, 175, 185, 0.38);
+  padding: 5px 10px; border-radius: 3px; font: inherit; min-width: 150px;
+}
+.setting-row .val { min-width: 72px; text-align: right; color: var(--accent); font-variant-numeric: tabular-nums; font-size: 12px; }
+.setting-note { font-size: 11px; color: var(--muted); margin: -4px 0 10px 0; line-height: 1.35; }
+
+.settings-panel {
+  width: min(620px, calc(100vw - 32px));
+  max-width: 620px;
+  max-height: calc(100vh - 36px);
+  display: flex; flex-direction: column;
+  padding: 20px 26px;
+}
+.settings-tabs {
+  display: flex; gap: 6px; margin-bottom: 14px;
+  border-bottom: 1px solid var(--border); padding-bottom: 8px;
+}
+.settings-tab {
+  cursor: pointer; background: rgba(14, 24, 27, 0.7); color: var(--muted);
+  border: 1px solid var(--border); padding: 7px 14px;
+  font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+}
+.settings-tab.active {
+  background: rgba(240, 168, 56, 0.22); color: #fff; border-color: var(--accent);
+}
+.settings-body {
+  overflow-y: auto; padding-right: 4px; flex: 1; min-height: 0;
+}
+.settings-pane { display: none; }
+.settings-pane.active { display: block; }
+.settings-footer {
+  display: flex; gap: 8px; margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--border); flex-wrap: wrap;
+}
+.settings-footer button.btn { flex: 1; min-width: 120px; text-align: center; padding: 10px 12px; }
+
+.cal-strip {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  margin: -2px 0 12px 0; padding: 6px; background: #05080a;
+  border: 1px solid rgba(255,255,255,0.12);
+}
+.cal-box {
+  height: 24px; display: flex; align-items: center; justify-content: center;
+  font-size: 10px; letter-spacing: 0.06em; font-weight: 600;
+}
+.cal-dark { background: #101417; color: #364147; border: 1px solid #1b2226; }
+.cal-mid { background: #263238; color: #a7b8be; }
+.cal-bright { background: #c8d2d6; color: #2b3538; }
 
 .controls-grid {
   display: grid; grid-template-columns: 110px 1fr; gap: 7px 14px;

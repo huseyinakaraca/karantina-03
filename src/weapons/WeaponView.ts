@@ -79,9 +79,14 @@ export class WeaponView {
   private shotgunLeftInit = false;
 
   private casings: Casing[] = [];
+  private casingPool: THREE.Mesh[] = [];
+  private casingCursor = 0;
   private brassGeo = new THREE.CylinderGeometry(0.0046, 0.0046, 0.019, 8);
   private shellGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 0.056, 10);
   private shellMat: THREE.MeshStandardMaterial;
+  private flashTex: THREE.CanvasTexture;
+  private flashMat: THREE.MeshBasicMaterial;
+  private effectScale = 0.7;
 
   constructor(private mats: Materials, private worldScene: THREE.Scene) {
     this.shellMat = new THREE.MeshStandardMaterial({ color: 0xb2221a, roughness: 0.42, metalness: 0.08 });
@@ -106,21 +111,29 @@ export class WeaponView {
       this.root.add(r.group);
     }
 
-    const flashTex = muzzleFlashTexture();
-    const flashMat = new THREE.MeshBasicMaterial({
-      map: flashTex,
+    this.flashTex = muzzleFlashTexture();
+    this.flashMat = new THREE.MeshBasicMaterial({
+      map: this.flashTex,
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
       opacity: 0.96,
     });
-    const p1 = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), flashMat);
+    const p1 = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), this.flashMat);
     const p2 = p1.clone(); p2.rotation.z = Math.PI / 4;
     const p3 = p1.clone(); p3.rotation.y = Math.PI / 2;
     this.flashGroup.add(p1, p2, p3);
     this.flashGroup.visible = false;
     this.root.add(this.flashGroup);
+
+    // Kovan havuzu: çatışmada yeni Mesh tahsis etmez
+    for (let i = 0; i < 28; i++) {
+      const m = new THREE.Mesh(this.brassGeo, this.mats.brass);
+      m.visible = false;
+      this.worldScene.add(m);
+      this.casingPool.push(m);
+    }
 
     this.flashLight = new THREE.PointLight(0xffbe60, 0, 10, 2);
     this.root.add(this.flashLight);
@@ -756,10 +769,76 @@ export class WeaponView {
     return this.shotgunGlbActive;
   }
 
-  /** Ön shader derlemesi sırasında tüm silahların (özellikle S7 GLB'nin) GPU'da hazır olmasını sağlar. */
+  /** Ön shader derlemesi ve 64x64 GPU ısınma karesi için tüm silah + parlama + kovanları geçici görünür yapar. */
   setAllVisibleForPrecompile(allVisible: boolean): void {
     for (const [k, r] of this.rigs) {
       r.group.visible = allVisible ? true : k === this.activeId;
+    }
+    this.flashGroup.visible = allVisible;
+    if (allVisible) {
+      this.flashGroup.position.set(0, 0, -0.6);
+      this.flashLight.intensity = 4.0;
+      if (this.casingPool[0]) {
+        this.casingPool[0].geometry = this.brassGeo;
+        this.casingPool[0].material = this.mats.brass;
+        this.casingPool[0].position.set(0, 1.5, -1.5);
+        this.casingPool[0].visible = true;
+      }
+      if (this.casingPool[1]) {
+        this.casingPool[1].geometry = this.shellGeo;
+        this.casingPool[1].material = this.shellMat;
+        this.casingPool[1].position.set(0.1, 1.5, -1.5);
+        this.casingPool[1].visible = true;
+      }
+    } else {
+      this.flashLight.intensity = 0;
+      if (this.casingPool[0]) this.casingPool[0].visible = false;
+      if (this.casingPool[1]) this.casingPool[1].visible = false;
+    }
+  }
+
+  setEffectScale(scale: number): void {
+    this.effectScale = Math.max(0.2, Math.min(1, scale));
+  }
+
+  getWarmupTextures(): THREE.Texture[] {
+    const out: THREE.Texture[] = [this.flashTex];
+    for (const r of this.rigs.values()) {
+      r.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          const s = mat as THREE.MeshStandardMaterial;
+          if (s?.map) out.push(s.map);
+          if (s?.normalMap) out.push(s.normalMap);
+          if (s?.roughnessMap) out.push(s.roughnessMap);
+        }
+      });
+    }
+    return out;
+  }
+
+  dispose(): void {
+    this.clearCasings();
+    for (const m of this.casingPool) this.worldScene.remove(m);
+    this.casingPool = [];
+    this.brassGeo.dispose();
+    this.shellGeo.dispose();
+    this.shellMat.dispose();
+    this.flashTex.dispose();
+    this.flashMat.dispose();
+    this.flashGroup.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.geometry) m.geometry.dispose();
+    });
+    // Prosedürel silahların (tabanca, SMG, tüfek) kendi geometrilerini temizle (paylaşılan mats ve GLB önbelleğine dokunma)
+    for (const [id, r] of this.rigs) {
+      if (id === 'shotgun' && this.shotgunGlbActive) continue;
+      r.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && m.geometry) m.geometry.dispose();
+      });
     }
   }
 
@@ -795,10 +874,16 @@ export class WeaponView {
   }
 
   private spawnCasing(r: RigHandle, isShell: boolean, cam: THREE.PerspectiveCamera): void {
-    const mesh = new THREE.Mesh(isShell ? this.shellGeo : this.brassGeo, isShell ? this.shellMat : this.mats.brass);
+    if (this.effectScale < 0.4 && Math.random() > 0.5) return;
+    if (this.casingPool.length === 0) return;
+    const mesh = this.casingPool[this.casingCursor++ % this.casingPool.length];
+    mesh.geometry = isShell ? this.shellGeo : this.brassGeo;
+    mesh.material = isShell ? this.shellMat : this.mats.brass;
     const wp = r.ejectLocal.clone();
     r.group.localToWorld(wp);
     mesh.position.copy(wp);
+    mesh.rotation.set(0, 0, 0);
+    mesh.visible = true;
     const quat = cam.getWorldQuaternion(new THREE.Quaternion());
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(quat);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
@@ -807,16 +892,13 @@ export class WeaponView {
       .addScaledVector(up, 1.2 + Math.random() * 0.5)
       .addScaledVector(back, 0.25 + Math.random() * 0.4);
     const rotVel = new THREE.Vector3(16 + Math.random() * 14, 12 + Math.random() * 12, 14);
-    this.worldScene.add(mesh);
-    this.casings.push({ mesh, vel, rotVel, life: 4.5, bounced: false });
-    if (this.casings.length > 28) {
-      const old = this.casings.shift()!;
-      this.worldScene.remove(old.mesh);
-    }
+    const existingIdx = this.casings.findIndex((c) => c.mesh === mesh);
+    if (existingIdx >= 0) this.casings.splice(existingIdx, 1);
+    this.casings.push({ mesh, vel, rotVel, life: 4.0 * this.effectScale + 0.8, bounced: false });
   }
 
   clearCasings(): void {
-    for (const c of this.casings) this.worldScene.remove(c.mesh);
+    for (const c of this.casings) c.mesh.visible = false;
     this.casings = [];
   }
 
@@ -834,6 +916,7 @@ export class WeaponView {
       recoilPitch: number;
       recoilRoll: number;
       time: number;
+      swayScale?: number;
       onCasingBounce?: (pos: { x: number; y: number; z: number }) => void;
     },
   ): void {
@@ -862,7 +945,8 @@ export class WeaponView {
     const pz = THREE.MathUtils.lerp(r.basePos.z, r.adsPos.z, this.adsAlpha);
 
     // ADS'te nişangâhın ekran merkezinden kaymaması için sallanma/gecikme yumuşatılır
-    const hipWeight = 1 - this.adsAlpha * 0.92;
+    const swayMult = opts.swayScale ?? 1;
+    const hipWeight = (1 - this.adsAlpha * 0.92) * swayMult;
     const bobX = Math.cos(opts.bobPhase) * 0.009 * opts.speedNorm * hipWeight;
     const bobY = Math.abs(Math.sin(opts.bobPhase)) * 0.010 * opts.speedNorm * hipWeight;
     const idleX = Math.sin(opts.time * 1.1) * 0.0016 * hipWeight;
@@ -1002,7 +1086,7 @@ export class WeaponView {
         c.rotVel.multiplyScalar(0.5);
       }
       if (c.life <= 0) {
-        this.worldScene.remove(c.mesh);
+        c.mesh.visible = false;
         this.casings.splice(i, 1);
       }
     }

@@ -177,6 +177,8 @@ export class Infected {
   private stuckT = 0;
   private prevX: number;
   private prevZ: number;
+  private visualSkip = 0;
+  private visualDtAcc = 0;
   wakeDelay = 0;
   lastActualSpeed = 0;
   private prevActualSpeed = 0;
@@ -497,7 +499,7 @@ export class Infected {
       }
     }
 
-    this.updateVisual(dt, ctx.time);
+    this.updateVisual(dt, ctx.time, dist);
   }
 
   private stepBody(mx: number, mz: number, ctx: WorldCtx, others: Infected[]): void {
@@ -540,15 +542,36 @@ export class Infected {
     this.activeGlbAction = target;
   }
 
-  private updateVisual(dt: number, time: number): void {
+  private updateVisual(dt: number, time: number, dist = 0): void {
     const b = this.body;
     this.root.position.set(b.x, 0, b.z);
     this.root.rotation.y = this.yaw;
 
+    // Ölüm animasyonu yere oturduktan sonra kemik güncellemesini durdur
+    if (this.state === 'dead' && this.deadT > 0.85) return;
+
+    // Uzak veya uyuyan enfektelerde yalnızca görsel iskelet güncellemesini seyrekleştir (fizik/isabet 60Hz korunur)
+    const highPriority =
+      dist < 14 ||
+      this.state === 'windup' ||
+      this.state === 'attack' ||
+      this.state === 'screamPrep' ||
+      this.state === 'scream' ||
+      this.state === 'stagger' ||
+      this.flinch > 0.01 ||
+      this.state === 'dead';
+    const stride = highPriority ? 1 : dist < 24 && this.state !== 'dormant' ? 2 : 4;
+    this.visualDtAcc += dt;
+    this.visualSkip++;
+    if (this.visualSkip < stride) return;
+    const stepDt = this.visualDtAcc;
+    this.visualDtAcc = 0;
+    this.visualSkip = 0;
+
     if (this.glb) {
-      this.updateGlbVisual(dt, time);
+      this.updateGlbVisual(stepDt, time);
     } else {
-      this.updateFallbackRig(dt, time);
+      this.updateFallbackRig(stepDt, time);
     }
   }
 
@@ -774,5 +797,24 @@ export class Infected {
     } else {
       this.root.rotation.x = 0;
     }
+  }
+
+  dispose(): void {
+    if (this.glb) {
+      this.glb.mixer.stopAllAction();
+      this.glb.mixer.uncacheRoot(this.glb.model);
+      this.glb.model.traverse((o) => {
+        const sm = o as THREE.SkinnedMesh;
+        if (sm.isSkinnedMesh && sm.skeleton) sm.skeleton.dispose();
+      });
+    }
+    this.rig.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry?.dispose();
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) mat?.dispose();
+      }
+    });
   }
 }

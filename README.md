@@ -12,8 +12,8 @@ Terk edilmiş bir araştırma tesisinde geçen, TypeScript, Three.js (WebGL 2), 
 - [x] Dört enfektenin görünümü ve animasyonları
 - [ ] Tam tesis haritası, hikâye ve iki tahliye rotası *(8 bölümlük senaryo ve iki tahliye rotası oynanabilir; 45 dk ilk oynayış süresi gerçek oyuncuyla doğrulanmadı)*
 - [x] Kaynak dengesi, kontrol noktaları ve Devam Et
-- [ ] Çevre, ses, HUD ve grafik ayarları *(üç grafik profili eklendi; çevre detayları, ses dengesi ve HUD cilası bekleniyor)*
-- [x] Performans ve indirme boyutu optimizasyonu *(soğuk açılış yükleme ekranı ve `compileAsync` eklendi; 60 sn oynanış `143,3 FPS`, `>100 ms` donma `0`)*
+- [x] Çevre, ses, HUD ve grafik ayarları *(v2 sürümlü gerçek zamanlı Görüntü/Ses/Kontroller ayarları, çizim ölçeği %60–%125, FPS sınırı, gölge/efekt/parlaklık/otomatik çözünürlük/tam ekran ve çakışmayan F3 grafiği eklendi)*
+- [x] Performans ve indirme boyutu optimizasyonu *(oda bazlı statik birleştirme, 12 gereksiz PointLight temizliği, S7 pompalı gövde birleştirme ve havuzlama ile rota FPS `52,1 → 73,4 FPS`, draw calls `-%38`, üretim `shaderCompileMs` `2.824 ms`; ayrıntılar: [docs/performance.md](docs/performance.md))*
 - [ ] Bağımsız oyuncu testi ve hata düzeltmeleri
 - [ ] GitHub Pages’te oynanabilir ön sürüm *(kullanıcı onayı bekleniyor)*
 - [ ] Yayındaki sürümün masaüstü tarayıcı testi

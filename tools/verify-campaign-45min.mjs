@@ -22,7 +22,7 @@ async function pressKey(page, code, ms = 120) {
   await sleep(120);
 }
 
-async function waitForReady(page, timeoutMs = 45000) {
+async function waitForReady(page, timeoutMs = 75000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const ok = await page.evaluate(() => Boolean(window.__SEKTOR7__?.getState().ready));

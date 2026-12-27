@@ -225,13 +225,14 @@ export class Player {
     this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-10 * dt));
   }
 
-  applyCamera(cam: THREE.PerspectiveCamera, time: number, recoilPitch = 0, recoilYaw = 0): void {
+  applyCamera(cam: THREE.PerspectiveCamera, time: number, recoilPitch = 0, recoilYaw = 0, shakeScale = 1): void {
+    const ss = Math.max(0, Math.min(1, shakeScale));
     const bobAmp = this.body.grounded ? Math.min(1, this.speedNorm * 1.4) * (this.crouching ? 0.018 : this.sprinting ? 0.055 : 0.032) : 0;
-    const bobScale = this.ads ? 0.25 : 1;
+    const bobScale = (this.ads ? 0.25 : 1) * ss;
     const bobY = Math.sin(this.bobPhase * 2) * bobAmp * 0.5 * bobScale;
     const bobX = Math.cos(this.bobPhase) * bobAmp * 0.35 * bobScale;
     const idleY = Math.sin(time * 1.5) * 0.003 * bobScale;
-    const sh = this.shake * this.shake * 0.04;
+    const sh = this.shake * this.shake * 0.04 * ss;
     const sx = (Math.random() - 0.5) * sh;
     const sy = (Math.random() - 0.5) * sh;
     cam.position.set(this.body.x + bobX, this.eyeY + bobY + idleY, this.body.z);

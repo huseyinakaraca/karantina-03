@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  DEFAULT_SETTINGS, loadCheckpoint, loadSettings, sanitizeCheckpoint, sanitizeSettings, saveCheckpoint, saveSettings,
+  applyGraphicsPreset, DEFAULT_SETTINGS, loadCheckpoint, loadSettings, PRESET_CONFIGS,
+  sanitizeCheckpoint, sanitizeSettings, saveCheckpoint, saveSettings,
 } from './Save';
 
 describe('Save', () => {
@@ -19,9 +20,43 @@ describe('Save', () => {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => { store.set(k, v); },
     };
-    const input = { sensitivity: 1.4, fov: 85, volume: 0.5, shadows: false, graphics: 'low' as const, bestTime: 94.2 };
+    const input = {
+      ...DEFAULT_SETTINGS,
+      sensitivity: 1.4, fov: 85, volume: 0.5, shadows: false,
+      graphics: 'low' as const, renderScale: 72, shadowQuality: 'off' as const,
+      effectsQuality: 'low' as const, fpsLimit: 60 as const, brightness: 115,
+      cameraShake: 50, bestTime: 94.2,
+    };
     saveSettings(input, mock);
     expect(loadSettings(mock)).toEqual(input);
+  });
+
+  it('migrates legacy v1 settings and enforces presets & safe fpsLimit bounds', () => {
+    const store = new Map<string, string>([
+      ['sektor7.settings.v1', JSON.stringify({ sensitivity: 1.5, fov: 88, volume: 0.4, shadows: false, graphics: 'low', bestTime: 77 })],
+    ]);
+    const mock = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+    };
+    const migrated = loadSettings(mock);
+    expect(migrated.version).toBe(2);
+    expect(migrated.graphics).toBe('low');
+    expect(migrated.shadowQuality).toBe('off');
+    expect(migrated.renderScale).toBe(PRESET_CONFIGS.low.renderScale);
+    expect(migrated.bestTime).toBe(77);
+
+    const high = applyGraphicsPreset(migrated, 'high');
+    expect(high.graphics).toBe('high');
+    expect(high.shadowQuality).toBe('high');
+    expect(high.effectsQuality).toBe('high');
+    expect(high.shadows).toBe(true);
+
+    const bad = sanitizeSettings({ renderScale: 999, fpsLimit: 75, brightness: 10, cameraShake: -20 });
+    expect(bad.renderScale).toBe(125);
+    expect(bad.fpsLimit).toBe(0);
+    expect(bad.brightness).toBe(70);
+    expect(bad.cameraShake).toBe(0);
   });
 
   it('falls back to defaults on corrupt JSON', () => {
@@ -35,7 +70,7 @@ describe('Save', () => {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => { store.set(k, v); },
     };
-    saveSettings({ sensitivity: 1.2, fov: 80, volume: 0.6, shadows: true, graphics: 'high', bestTime: 120 }, mock);
+    saveSettings({ ...DEFAULT_SETTINGS, sensitivity: 1.2, fov: 80, volume: 0.6, shadows: true, graphics: 'high', bestTime: 120 }, mock);
     saveCheckpoint({
       version: 1,
       checkpointId: 'research_exit',

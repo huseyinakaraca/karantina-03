@@ -1,54 +1,136 @@
-export type GraphicsProfile = 'low' | 'medium' | 'high';
+export type GraphicsProfile = 'low' | 'medium' | 'high' | 'custom';
+export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
+export type EffectsQuality = 'low' | 'medium' | 'high';
+export type FpsLimit = 0 | 30 | 60 | 90 | 120 | 144;
 
 export interface Settings {
-  sensitivity: number; // 0.2 – 3
-  fov: number;         // 60 – 100
-  volume: number;      // 0 – 1
-  shadows: boolean;
+  version: 2;
+  sensitivity: number;      // 0.2 – 3
+  fov: number;              // 60 – 100
+  volume: number;           // 0 – 1
+  shadows: boolean;         // eski kodla uyumlu (shadowQuality !== 'off')
   graphics: GraphicsProfile;
-  bestTime: number | null; // saniye
+  renderScale: number;      // 60 – 125 (%)
+  fpsLimit: FpsLimit;       // 0 = Sınırsız (Tarayıcı/Monitör VSync)
+  shadowQuality: ShadowQuality;
+  effectsQuality: EffectsQuality;
+  brightness: number;       // 70 – 140 (%)
+  autoResolution: boolean;  // varsayılan kapalı
+  autoResTarget: 60 | 90;
+  cameraShake: number;      // 0 – 100 (%)
+  bestTime: number | null;  // saniye
 }
 
-export const DEFAULT_SETTINGS: Settings = {
-  sensitivity: 1, fov: 78, volume: 0.7, shadows: true, graphics: 'medium', bestTime: null,
+export const PRESET_CONFIGS: Record<'low' | 'medium' | 'high', Pick<Settings, 'renderScale' | 'shadowQuality' | 'effectsQuality'>> = {
+  low: { renderScale: 72, shadowQuality: 'off', effectsQuality: 'low' },
+  medium: { renderScale: 100, shadowQuality: 'medium', effectsQuality: 'medium' },
+  high: { renderScale: 100, shadowQuality: 'high', effectsQuality: 'high' },
 };
-const KEY = 'sektor7.settings.v1';
+
+export const DEFAULT_SETTINGS: Settings = {
+  version: 2,
+  sensitivity: 1,
+  fov: 78,
+  volume: 0.7,
+  shadows: true,
+  graphics: 'medium',
+  renderScale: 100,
+  fpsLimit: 0,
+  shadowQuality: 'medium',
+  effectsQuality: 'medium',
+  brightness: 100,
+  autoResolution: false,
+  autoResTarget: 60,
+  cameraShake: 100,
+  bestTime: null,
+};
+
+const KEY_V1 = 'sektor7.settings.v1';
+const KEY_V2 = 'sektor7.settings.v2';
+const VALID_FPS_LIMITS: FpsLimit[] = [0, 30, 60, 90, 120, 144];
 
 const clamp = (v: unknown, lo: number, hi: number, d: number): number => {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : d;
   return Math.min(hi, Math.max(lo, n));
 };
 
-/** Bozuk / eksik kayıtları güvenli değerlere çevirir. */
+export function applyGraphicsPreset(s: Settings, preset: 'low' | 'medium' | 'high'): Settings {
+  const cfg = PRESET_CONFIGS[preset];
+  return {
+    ...s,
+    graphics: preset,
+    renderScale: cfg.renderScale,
+    shadowQuality: cfg.shadowQuality,
+    effectsQuality: cfg.effectsQuality,
+    shadows: cfg.shadowQuality !== 'off',
+  };
+}
+
+/** Bozuk / eksik / v1 eski kayıtları güvenli v2 ayarlarına taşır. */
 export function sanitizeSettings(raw: unknown): Settings {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const d = DEFAULT_SETTINGS;
-  const shadows = typeof o.shadows === 'boolean' ? o.shadows : d.shadows;
+  const legacyShadows = typeof o.shadows === 'boolean' ? o.shadows : d.shadows;
   const graphics: GraphicsProfile =
-    o.graphics === 'low' || o.graphics === 'medium' || o.graphics === 'high'
+    o.graphics === 'low' || o.graphics === 'medium' || o.graphics === 'high' || o.graphics === 'custom'
       ? o.graphics
-      : shadows
+      : legacyShadows
         ? d.graphics
         : 'low';
+  const presetBase = PRESET_CONFIGS[graphics === 'custom' ? 'medium' : graphics];
+
+  const shadowQuality: ShadowQuality =
+    o.shadowQuality === 'off' || o.shadowQuality === 'low' || o.shadowQuality === 'medium' || o.shadowQuality === 'high'
+      ? o.shadowQuality
+      : typeof o.shadows === 'boolean' && !o.shadows
+        ? 'off'
+        : presetBase.shadowQuality;
+
+  const effectsQuality: EffectsQuality =
+    o.effectsQuality === 'low' || o.effectsQuality === 'medium' || o.effectsQuality === 'high'
+      ? o.effectsQuality
+      : presetBase.effectsQuality;
+
+  const renderScale = Math.round(clamp(o.renderScale, 60, 125, presetBase.renderScale));
+  const rawFps = typeof o.fpsLimit === 'number' && Number.isFinite(o.fpsLimit) ? o.fpsLimit : d.fpsLimit;
+  const fpsLimit: FpsLimit = VALID_FPS_LIMITS.includes(rawFps as FpsLimit) ? (rawFps as FpsLimit) : d.fpsLimit;
+  const autoResTarget: 60 | 90 = o.autoResTarget === 90 ? 90 : 60;
+
   return {
+    version: 2,
     sensitivity: clamp(o.sensitivity, 0.2, 3, d.sensitivity),
-    fov: clamp(o.fov, 60, 100, d.fov),
+    fov: Math.round(clamp(o.fov, 60, 100, d.fov)),
     volume: clamp(o.volume, 0, 1, d.volume),
-    shadows,
+    shadows: shadowQuality !== 'off',
     graphics,
+    renderScale,
+    fpsLimit,
+    shadowQuality,
+    effectsQuality,
+    brightness: Math.round(clamp(o.brightness, 70, 140, d.brightness)),
+    autoResolution: typeof o.autoResolution === 'boolean' ? o.autoResolution : d.autoResolution,
+    autoResTarget,
+    cameraShake: Math.round(clamp(o.cameraShake, 0, 100, d.cameraShake)),
     bestTime: typeof o.bestTime === 'number' && o.bestTime > 0 && Number.isFinite(o.bestTime) ? o.bestTime : null,
   };
 }
 
 export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): Settings {
   try {
-    const s = storage?.getItem(KEY);
-    return sanitizeSettings(s ? JSON.parse(s) : null);
+    const s2 = storage?.getItem(KEY_V2);
+    if (s2) return sanitizeSettings(JSON.parse(s2));
+    // Eski v1 ayarlarını kayıpsız taşı
+    const s1 = storage?.getItem(KEY_V1);
+    if (s1) return sanitizeSettings(JSON.parse(s1));
+    return { ...DEFAULT_SETTINGS };
   } catch { return { ...DEFAULT_SETTINGS }; }
 }
 
 export function saveSettings(s: Settings, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
-  try { storage?.setItem(KEY, JSON.stringify(s)); } catch { /* özel mod vb. */ }
+  try {
+    const clean = sanitizeSettings(s);
+    storage?.setItem(KEY_V2, JSON.stringify(clean));
+  } catch { /* özel mod vb. */ }
 }
 
 import { CampaignState, sanitizeCampaignState } from '../core/Campaign';

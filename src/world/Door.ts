@@ -19,7 +19,6 @@ export class Door {
   readonly group = new THREE.Group();
   readonly panel: THREE.Mesh;
   readonly lamp: THREE.Mesh;
-  readonly lampLight: THREE.PointLight;
   onMove?: (opening: boolean) => void;
   private lampMat: THREE.MeshStandardMaterial;
   private baseY: number;
@@ -53,24 +52,18 @@ export class Door {
       mkF(opts.cx - w / 2 - fw / 2, h / 2, opts.cz, fw, h, fd);
       mkF(opts.cx + w / 2 + fw / 2, h / 2, opts.cz, fw, h, fd);
     }
-    // durum lambası
-    this.lampMat = new THREE.MeshStandardMaterial({ color: 0x110000, emissive: 0xff1a10, emissiveIntensity: 2.5 });
+    // durum lambası (emissive kutu — 9 ek global PointLight shader maliyetini kaldırır)
+    this.lampMat = new THREE.MeshStandardMaterial({ color: 0x110000, emissive: 0xff1a10, emissiveIntensity: 3.0 });
     this.lamp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.06), this.lampMat);
-    const off = 0.3;
-    this.lamp.position.set(opts.normal === 'x' ? opts.cx + off : opts.cx + w / 2 + 0.3, h + 0.25, opts.normal === 'x' ? opts.cz : opts.cz);
     if (opts.normal === 'x') { this.lamp.position.set(opts.cx + 0.21, h + 0.2, opts.cz + w / 2 + 0.2); this.lamp.rotation.y = Math.PI / 2; }
     else this.lamp.position.set(opts.cx + w / 2 + 0.2, h + 0.2, opts.cz + 0.21);
     this.group.add(this.lamp);
-    this.lampLight = new THREE.PointLight(0xff2010, 1.2, 4, 2);
-    this.lampLight.position.copy(this.lamp.position); this.lampLight.position.y -= 0.1;
-    this.lampLight.position.x += opts.normal === 'x' ? 0.3 : 0; this.lampLight.position.z += opts.normal === 'z' ? 0.3 : 0;
-    this.group.add(this.lampLight);
     this.updateLamp();
   }
 
   updateLamp(): void {
     const c = this.locked ? 0xff1a10 : this.open > 0.05 || this.target > 0 ? 0x30ff70 : 0xffa020;
-    this.lampMat.emissive.setHex(c); this.lampLight.color.setHex(c);
+    this.lampMat.emissive.setHex(c);
   }
 
   setLocked(v: boolean): void { this.locked = v; if (v) this.target = 0; this.updateLamp(); }
@@ -78,6 +71,14 @@ export class Door {
     if (this.locked && open) return;
     if ((open ? 1 : 0) !== this.target) { this.target = open ? 1 : 0; this.onMove?.(open); }
     this.updateLamp();
+  }
+
+  dispose(): void {
+    this.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.geometry) m.geometry.dispose();
+    });
+    this.lampMat.dispose();
   }
 
   update(dt: number, actors: { x: number; z: number }[]): void {

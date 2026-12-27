@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Materials, boxGeo, cylGeo } from '../assets/Materials';
 import { ScreenCanvas, signTexture, radialSpriteTexture, loadSvgIcon } from '../assets/ProceduralTextures';
 import { CollisionWorld, ColliderTag } from '../physics/Colliders';
@@ -34,7 +35,9 @@ interface Particle {
 }
 
 import type { WeaponId } from '../weapons/Weapon';
-import type { CheckpointId, GraphicsProfile } from '../save/Save';
+import type { CheckpointId, EffectsQuality, GraphicsProfile } from '../save/Save';
+
+type ZoneId = 'checkpoint' | 'corridor' | 'generator' | 'warehouse' | 'lab' | 'west' | 'datacenter' | 'evac';
 import {
   CampaignState,
   canTriggerVictory,
@@ -149,6 +152,15 @@ export class Level {
   private boomboxEmissiveMats: THREE.MeshStandardMaterial[] = [];
   private boomboxLight: THREE.PointLight | null = null;
   private particles: Particle[] = [];
+  private particlePool: THREE.Sprite[] = [];
+  private particleCursor = 0;
+  private buildZone: ZoneId = 'checkpoint';
+  private zoneGroups = new Map<ZoneId, THREE.Group>();
+  private staticBuckets = new Map<string, { zone: ZoneId; mat: THREE.Material; cast: boolean; geos: THREE.BufferGeometry[] }>();
+  private prevPoolLamps = new Set<VirtualLamp>();
+  private ownedGeos: THREE.BufferGeometry[] = [];
+  private ownedMats: THREE.Material[] = [];
+  private ownedTexs: THREE.Texture[] = [];
   private dustTex: THREE.CanvasTexture;
   private bloodTex: THREE.CanvasTexture;
   private sparkTex: THREE.CanvasTexture;
@@ -165,6 +177,17 @@ export class Level {
     this.dustTex = radialSpriteTexture('rgba(190,200,205,0.85)', 'rgba(120,130,135,0)', 'rgba(155,165,170,0.45)');
     this.bloodTex = radialSpriteTexture('rgba(130,10,14,0.95)', 'rgba(50,3,5,0)', 'rgba(95,8,12,0.58)');
     this.sparkTex = radialSpriteTexture('rgba(255,240,180,1)', 'rgba(255,140,30,0)', 'rgba(255,175,65,0.65)');
+    this.ownedTexs.push(this.dustTex, this.bloodTex, this.sparkTex);
+
+    // Sıfır bellek tahsisli 48'li darbe/kan/kıvılcım sprite havuzu
+    for (let i = 0; i < 48; i++) {
+      const mat = new THREE.SpriteMaterial({ map: this.dustTex, transparent: true, depthWrite: false, opacity: 0.95 });
+      const sp = new THREE.Sprite(mat);
+      sp.visible = false;
+      this.scene.add(sp);
+      this.particlePool.push(sp);
+      this.ownedMats.push(mat);
+    }
 
     // Laboratuvar için kirli beyaz yüzey malzemesi
     this.labWallMat = new THREE.MeshStandardMaterial({
@@ -175,6 +198,15 @@ export class Level {
       roughness: 0.72,
       metalness: 0.04,
     });
+    this.ownedMats.push(this.labWallMat);
+
+    // Oda grupları
+    for (const z of ['checkpoint', 'corridor', 'generator', 'warehouse', 'lab', 'west', 'datacenter', 'evac'] as ZoneId[]) {
+      const g = new THREE.Group();
+      g.name = `Zone_${z}`;
+      this.scene.add(g);
+      this.zoneGroups.set(z, g);
+    }
 
     // Ortam dolgusu (çok karanlık olmasın, siluetler okunabilsin)
     const hemi = new THREE.HemisphereLight(0x4c626e, 0x16191a, 0.55);
@@ -188,71 +220,122 @@ export class Level {
       this.lightPool.push(pl);
     }
 
-    this.buildCheckpoint();
-    this.buildMaintenanceCorridor();
-    this.buildGeneratorRoom();
-    this.buildWarehouse();
-    this.buildResearchWing();
-    this.buildWestMaintenanceShortcut();
-    this.buildDataCenter();
-    this.buildEvacuationArea();
+    this.buildZone = 'checkpoint'; this.buildCheckpoint();
+    this.buildZone = 'corridor'; this.buildMaintenanceCorridor();
+    this.buildZone = 'generator'; this.buildGeneratorRoom();
+    this.buildZone = 'warehouse'; this.buildWarehouse();
+    this.buildZone = 'lab'; this.buildResearchWing();
+    this.buildZone = 'west'; this.buildWestMaintenanceShortcut();
+    this.buildZone = 'datacenter'; this.buildDataCenter();
+    this.buildZone = 'evac'; this.buildEvacuationArea();
+    this.flushStaticBatches();
     this.buildInfected();
 
     // Yol bulma ızgarası (tüm 8 bölümlük tesis + Veri Merkezi: X -24.0..17.5, Z -56.5..4.5)
     this.nav = new NavGrid(this.world, -24.0, -56.5, 17.5, 4.5, 0.5, 0.4, ['door', 'glass']);
   }
 
-  // ---------- Yardımcılar ----------
-  private solid(cx: number, cy: number, cz: number, w: number, h: number, d: number, mat: THREE.Material, tag: ColliderTag = 'wall', cast = true, tile = 0.5): THREE.Mesh {
-    const m = new THREE.Mesh(boxGeo(w, h, d, tile), mat);
-    m.position.set(cx, cy, cz);
-    m.castShadow = cast;
-    m.receiveShadow = true;
-    this.scene.add(m);
-    this.world.add([cx - w / 2, cy - h / 2, cz - d / 2], [cx + w / 2, cy + h / 2, cz + d / 2], tag);
-    return m;
+  // ---------- Yardımcılar (Oda bazlı statik birleştirme) ----------
+  private pushStaticGeo(geo: THREE.BufferGeometry, mat: THREE.Material, cast: boolean): void {
+    const key = `${this.buildZone}|${mat.uuid}|${cast ? 1 : 0}`;
+    let b = this.staticBuckets.get(key);
+    if (!b) {
+      b = { zone: this.buildZone, mat, cast, geos: [] };
+      this.staticBuckets.set(key, b);
+    }
+    b.geos.push(geo);
   }
 
-  private decor(cx: number, cy: number, cz: number, w: number, h: number, d: number, mat: THREE.Material, cast = false, tile = 0.5): THREE.Mesh {
-    const m = new THREE.Mesh(boxGeo(w, h, d, tile), mat);
+  private flushStaticBatches(): void {
+    for (const { zone, mat, cast, geos } of this.staticBuckets.values()) {
+      const grp = this.zoneGroups.get(zone) ?? this.scene;
+      if (geos.length === 1) {
+        const m = new THREE.Mesh(geos[0], mat);
+        m.castShadow = cast;
+        m.receiveShadow = true;
+        grp.add(m);
+        this.ownedGeos.push(geos[0]);
+        continue;
+      }
+      const normGeos = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+      const merged = mergeGeometries(normGeos, false);
+      for (const g of geos) g.dispose();
+      for (const ng of normGeos) if (!geos.includes(ng)) ng.dispose();
+      if (merged) {
+        const m = new THREE.Mesh(merged, mat);
+        m.castShadow = cast;
+        m.receiveShadow = true;
+        grp.add(m);
+        this.ownedGeos.push(merged);
+      }
+    }
+    this.staticBuckets.clear();
+  }
+
+  private solid(cx: number, cy: number, cz: number, w: number, h: number, d: number, mat: THREE.Material, tag: ColliderTag = 'wall', cast = true, tile = 0.5): THREE.Mesh | null {
+    const geo = boxGeo(w, h, d, tile);
+    geo.translate(cx, cy, cz);
+    this.pushStaticGeo(geo, mat, cast);
+    this.world.add([cx - w / 2, cy - h / 2, cz - d / 2], [cx + w / 2, cy + h / 2, cz + d / 2], tag);
+    return null;
+  }
+
+  private decor(cx: number, cy: number, cz: number, w: number, h: number, d: number, mat: THREE.Material, cast = false, tile = 0.5, keepDynamic = false): THREE.Mesh {
+    const geo = boxGeo(w, h, d, tile);
+    if (!keepDynamic) {
+      geo.translate(cx, cy, cz);
+      this.pushStaticGeo(geo, mat, cast);
+      return new THREE.Mesh(); // kullanılmayan dummy dönüş (mevcut imzayla uyumlu)
+    }
+    const m = new THREE.Mesh(geo, mat);
     m.position.set(cx, cy, cz);
     m.castShadow = cast;
     m.receiveShadow = true;
-    this.scene.add(m);
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(m);
+    this.ownedGeos.push(geo);
     return m;
   }
 
   private pipe(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, r = 0.065, mat: THREE.Material = this.mats.pipe): void {
     const a = new THREE.Vector3(x1, y1, z1), b = new THREE.Vector3(x2, y2, z2);
     const len = a.distanceTo(b);
-    const m = new THREE.Mesh(cylGeo(r, r, len, 10, 0.8), mat);
-    m.position.copy(a).add(b).multiplyScalar(0.5);
-    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-    m.castShadow = false;
-    m.receiveShadow = true;
-    this.scene.add(m);
+    const geo = cylGeo(r, r, len, 10, 0.8);
+    const mid = a.clone().add(b).multiplyScalar(0.5);
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    const mat4 = new THREE.Matrix4().compose(mid, quat, new THREE.Vector3(1, 1, 1));
+    geo.applyMatrix4(mat4);
+    this.pushStaticGeo(geo, mat, false);
   }
 
   private sign(x: number, y: number, z: number, ry: number, title: string, sub: string, bg: string, fg: string, w = 1.6, h = 0.45): void {
     const tex = signTexture(title, sub, { bg, fg, border: fg });
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.2, emissive: new THREE.Color(fg), emissiveMap: tex, emissiveIntensity: 0.25 });
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.04), this.mats.steelDark);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.06, h - 0.06), mat);
+    const pGeo = new THREE.BoxGeometry(w, h, 0.04);
+    const fGeo = new THREE.PlaneGeometry(w - 0.06, h - 0.06);
+    this.ownedTexs.push(tex);
+    this.ownedMats.push(mat);
+    this.ownedGeos.push(pGeo, fGeo);
+    const panel = new THREE.Mesh(pGeo, this.mats.steelDark);
+    const face = new THREE.Mesh(fGeo, mat);
     face.position.z = 0.022;
     panel.add(face);
     panel.position.set(x, y, z);
     panel.rotation.y = ry;
-    this.scene.add(panel);
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(panel);
   }
 
   private lamp(x: number, y: number, z: number, color: number, intensity: number, dist: number, flicker = false, _castShadow = false): { light: THREE.PointLight; mat: THREE.MeshStandardMaterial } {
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.07, 0.22), this.mats.steelDark);
+    const hGeo = new THREE.BoxGeometry(0.65, 0.07, 0.22);
+    const bGeo = new THREE.BoxGeometry(0.56, 0.04, 0.14);
+    const housing = new THREE.Mesh(hGeo, this.mats.steelDark);
     housing.position.set(x, y, z);
-    this.scene.add(housing);
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(housing);
     const mat = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: color, emissiveIntensity: intensity > 0 ? 2.4 : 0, roughness: 0.3 });
-    const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.04, 0.14), mat);
+    const bulb = new THREE.Mesh(bGeo, mat);
     bulb.position.y = -0.045;
     housing.add(bulb);
+    this.ownedGeos.push(hGeo, bGeo);
+    this.ownedMats.push(mat);
 
     // Sanal lamba: sahneye doğrudan PointLight eklemek yerine 8'li dinamik ışık havuzundan beslenir
     const proxy = {
@@ -289,12 +372,14 @@ export class Level {
   }
 
   private addCrate(x: number, z: number, w = 1.0, h = 0.9, d = 1.0, mat: THREE.Material = this.mats.wood, ry = 0): void {
-    const m = new THREE.Mesh(boxGeo(w, h, d, 0.6), mat);
+    const g = boxGeo(w, h, d, 0.6);
+    const m = new THREE.Mesh(g, mat);
     m.position.set(x, h / 2, z);
     m.rotation.y = ry;
     m.castShadow = true;
     m.receiveShadow = true;
-    this.scene.add(m);
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(m);
+    this.ownedGeos.push(g);
     const hw = ry !== 0 ? Math.max(w, d) / 2 : w / 2;
     const hd = ry !== 0 ? Math.max(w, d) / 2 : d / 2;
     this.world.add([x - hw, 0, z - hd], [x + hw, h, z + hd], 'prop');
@@ -302,14 +387,17 @@ export class Level {
 
   private addDrum(x: number, z: number, colorMat: THREE.Material): void {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.92, 16), colorMat);
+    const bGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.92, 16);
+    const rGeo = new THREE.TorusGeometry(0.302, 0.015, 6, 18);
+    this.ownedGeos.push(bGeo, rGeo);
+    const body = new THREE.Mesh(bGeo, colorMat);
     body.position.y = 0.46; body.castShadow = true; body.receiveShadow = true; g.add(body);
     for (const y of [0.18, 0.46, 0.74]) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.302, 0.015, 6, 18), this.mats.steelDark);
+      const ring = new THREE.Mesh(rGeo, this.mats.steelDark);
       ring.rotation.x = Math.PI / 2; ring.position.y = y; g.add(ring);
     }
     g.position.set(x, 0, z);
-    this.scene.add(g);
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(g);
     this.world.add([x - 0.31, 0, z - 0.31], [x + 0.31, 0.92, z + 0.31], 'prop');
   }
 
@@ -386,7 +474,7 @@ export class Level {
 
     // Güvenlik Terminali (etkileşimli)
     this.solid(-3.7, 0.45, -2.55, 1.5, 0.9, 0.72, this.mats.steelDark, 'prop');
-    const monBody = this.decor(-3.7, 1.22, -2.62, 0.72, 0.46, 0.08, this.mats.gunBlack);
+    const monBody = this.decor(-3.7, 1.22, -2.62, 0.72, 0.46, 0.08, this.mats.gunBlack, false, 0.5, true);
     monBody.rotation.y = 0.35;
     this.termScreen = new ScreenCanvas(512, 320);
     this.renderTerminalScreen();
@@ -394,9 +482,6 @@ export class Level {
     const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.4), new THREE.MeshBasicMaterial({ map: this.termScreen.texture }));
     screenMesh.position.z = 0.043;
     monBody.add(screenMesh);
-    const termGlow = new THREE.PointLight(0xffa040, 1.6, 3.8, 2);
-    termGlow.position.set(-3.55, 1.28, -2.2);
-    this.scene.add(termGlow);
 
     this.interactables.push({
       id: 'terminal',
@@ -531,9 +616,7 @@ export class Level {
     // Bakım tezgâhı ve Microsoft CC0 Boom Box (jeneratör çalışınca ön paneli yanar)
     this.solid(14.42, 0.42, -6.2, 0.72, 0.84, 1.3, this.mats.steelDark, 'prop');
     this.decor(14.42, 0.855, -6.2, 0.76, 0.04, 1.34, this.mats.wood);
-    this.boomboxLight = new THREE.PointLight(0x52ffd0, 0, 4.2, 2);
-    this.boomboxLight.position.set(14.0, 1.15, -6.2);
-    this.scene.add(this.boomboxLight);
+    this.boomboxLight = this.lamp(14.0, 1.35, -6.2, 0x52ffd0, 0, 4.2, false, false).light;
     this.loadBoomBox(14.38, 0.875, -6.2);
     this.interactables.push({
       id: 'boombox',
@@ -630,10 +713,6 @@ export class Level {
     this.leverPivot.add(arm, handle);
     this.leverPivot.rotation.x = 0.65;
     this.scene.add(this.leverPivot);
-
-    const panelGlow = new THREE.PointLight(0xff8822, 2.4, 5, 2);
-    panelGlow.position.set(13.0, 1.3, -12.9);
-    this.scene.add(panelGlow);
 
     this.interactables.push({
       id: 'generator',
@@ -816,7 +895,7 @@ export class Level {
     (this as { researchDoor: Door }).researchDoor = resDoor;
 
     // Bölüm 3: Yük Asansörü / Araştırma Geçidi önünde sıkışan yük + Yönlendirme Kontrol Paneli
-    this.freightCrateMesh = this.decor(0, 0.85, -24.7, 1.5, 1.7, 0.95, this.mats.crateOlive, true);
+    this.freightCrateMesh = this.decor(0, 0.85, -24.7, 1.5, 1.7, 0.95, this.mats.crateOlive, true, 0.5, true);
     this.solid(4.8, 0.6, -23.5, 0.55, 1.2, 0.45, this.mats.steelDark, 'prop');
     this.freightLampMat = new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xff4422, emissiveIntensity: 2.2 });
     const frLamp = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.08), this.freightLampMat);
@@ -1565,9 +1644,15 @@ export class Level {
 
   private makePickupBox(pos: THREE.Vector3, accentHex: number, bodyHex: number): THREE.Group {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.22), new THREE.MeshStandardMaterial({ color: bodyHex, roughness: 0.45, metalness: 0.35 }));
+    const bGeo = new THREE.BoxGeometry(0.32, 0.16, 0.22);
+    const sGeo = new THREE.BoxGeometry(0.33, 0.04, 0.06);
+    const bMat = new THREE.MeshStandardMaterial({ color: bodyHex, roughness: 0.45, metalness: 0.35 });
+    const sMat = new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 1.35 });
+    this.ownedGeos.push(bGeo, sGeo);
+    this.ownedMats.push(bMat, sMat);
+    const body = new THREE.Mesh(bGeo, bMat);
     g.add(body);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.04, 0.06), new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 1.35 }));
+    const stripe = new THREE.Mesh(sGeo, sMat);
     stripe.position.y = 0.06;
     g.add(stripe);
     g.position.copy(pos);
@@ -1821,12 +1906,43 @@ export class Level {
   }
 
   applyGraphicsProfile(profile: GraphicsProfile): void {
-    this.effectScale = profile === 'low' ? 0.35 : profile === 'high' ? 1.0 : 0.7;
-    this.activePoolCount = profile === 'low' ? 4 : profile === 'high' ? 8 : 6;
+    const eq: EffectsQuality = profile === 'low' ? 'low' : profile === 'high' ? 'high' : 'medium';
+    this.applyEffectsQuality(eq);
+  }
+
+  applyEffectsQuality(quality: EffectsQuality): void {
+    this.effectScale = quality === 'low' ? 0.35 : quality === 'high' ? 1.0 : 0.7;
+    this.activePoolCount = quality === 'low' ? 4 : quality === 'high' ? 8 : 6;
     if (this.rainPoints) {
       const activeVerts = Math.max(40, Math.round(this.rainCount * this.effectScale)) * 2;
       this.rainPoints.geometry.setDrawRange(0, activeVerts);
     }
+  }
+
+  /** 64x64 GPU ısınma karesi için darbe/kan/kıvılcım sprite'larını geçici görünür yapar. */
+  setWarmupState(on: boolean): void {
+    const texs = [this.dustTex, this.bloodTex, this.sparkTex];
+    for (let i = 0; i < 3; i++) {
+      const sp = this.particlePool[i];
+      if (!sp) continue;
+      if (on) {
+        (sp.material as THREE.SpriteMaterial).map = texs[i];
+        (sp.material as THREE.SpriteMaterial).opacity = 0.9;
+        sp.scale.setScalar(0.15);
+        sp.position.set(i * 0.15, 1.5, -1.8);
+        sp.visible = true;
+      } else {
+        sp.visible = false;
+      }
+    }
+  }
+
+  getWarmupTextures(): THREE.Texture[] {
+    const out: THREE.Texture[] = [this.dustTex, this.bloodTex, this.sparkTex];
+    if (this.termScreen) out.push(this.termScreen.texture);
+    if (this.genScreen) out.push(this.genScreen.texture);
+    if (this.ventScreen) out.push(this.ventScreen.texture);
+    return out;
   }
 
   spawnImpact(pos: THREE.Vector3, kind: 'wall' | 'blood'): void {
@@ -1834,12 +1950,20 @@ export class Level {
     const count = Math.max(2, Math.round(base * this.effectScale));
     const tex = kind === 'blood' ? this.bloodTex : Math.random() < 0.5 ? this.sparkTex : this.dustTex;
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.95 });
-      const s = new THREE.Sprite(mat);
+      const s = this.particlePool[this.particleCursor++ % this.particlePool.length];
+      if (!s) break;
+      const mat = s.material as THREE.SpriteMaterial;
+      if (mat.map !== tex) {
+        mat.map = tex;
+        mat.needsUpdate = true;
+      }
+      mat.opacity = 0.95;
       const sz = kind === 'blood' ? 0.12 + Math.random() * 0.14 : 0.08 + Math.random() * 0.1;
       s.scale.setScalar(sz);
       s.position.copy(pos);
-      this.scene.add(s);
+      s.visible = true;
+      const existingIdx = this.particles.findIndex((p) => p.mesh === s);
+      if (existingIdx >= 0) this.particles.splice(existingIdx, 1);
       this.particles.push({
         mesh: s,
         vel: new THREE.Vector3((Math.random() - 0.5) * 3.2, 0.6 + Math.random() * 2.2, (Math.random() - 0.5) * 3.2),
@@ -1888,17 +2012,42 @@ export class Level {
       for (const l of this.alarmLights) l.intensity = 2.0 * pulse;
     }
 
-    // Dinamik oda ışık havuzu: oyuncuya en yakın aktif lambaları havuza ata (shader yeniden derlemez)
+    // Dinamik oda ışık havuzu: histerezisli mesafe sıralaması (hızlı dönüşlerde ışık titremesini önler)
     const refX = actors[0]?.x ?? 0;
     const refZ = actors[0]?.z ?? 0;
+
+    // Kapalı opak kapı arkasındaki ve uzak odalardaki statik çizimleri gizle (gözlem camlı odalar korunur)
+    const dcGrp = this.zoneGroups.get('datacenter');
+    if (dcGrp) dcGrp.visible = !this.dataCenterDoor.locked || this.dataCenterDoor.open > 0.01 || refX < -12.5;
+    const genGrp = this.zoneGroups.get('generator');
+    if (genGrp) genGrp.visible = refX > 3.5 || refZ > -19;
+    const evacGrp = this.zoneGroups.get('evac');
+    if (evacGrp) evacGrp.visible = refZ < -35 || !this.breachDoor.locked || this.breachDoor.open > 0.01;
+
+    // Uzak odalarda henüz uyanmamış enfektelerin çizimini gizle (gözlem camı <14m olduğu için etkilenmez)
+    for (const inf of this.infected) {
+      if (inf.state === 'dormant') {
+        const d2 = (inf.body.x - refX) ** 2 + (inf.body.z - refZ) ** 2;
+        inf.root.visible = d2 < 22 * 22;
+      } else {
+        inf.root.visible = true;
+      }
+    }
+
     const lit = this.virtualLamps
       .filter((vl) => vl.current > 0.05)
-      .map((vl) => ({ vl, d2: (vl.pos.x - refX) ** 2 + (vl.pos.z - refZ) ** 2 }))
-      .sort((a, b) => a.d2 - b.d2);
+      .map((vl) => {
+        const rawD2 = (vl.pos.x - refX) ** 2 + (vl.pos.z - refZ) ** 2;
+        const score = this.prevPoolLamps.has(vl) ? rawD2 - 0.8 : rawD2;
+        return { vl, score };
+      })
+      .sort((a, b) => a.score - b.score);
+    this.prevPoolLamps.clear();
     for (let i = 0; i < this.lightPool.length; i++) {
       const pl = this.lightPool[i];
       if (i < this.activePoolCount && i < lit.length) {
         const { vl } = lit[i];
+        this.prevPoolLamps.add(vl);
         pl.position.copy(vl.pos);
         pl.color.setHex(vl.color);
         pl.intensity = vl.current;
@@ -1908,8 +2057,8 @@ export class Level {
       }
     }
 
-    // Yağmur şeritleri animasyonu (tahliye rampası)
-    if (this.rainPosAttr) {
+    // Yağmur şeritleri animasyonu (yalnızca tahliye bölgesi görünürken güncelle)
+    if (this.rainPosAttr && (!evacGrp || evacGrp.visible)) {
       const arr = this.rainPosAttr.array as Float32Array;
       for (let i = 0; i < arr.length; i += 6) {
         let ny = arr[i + 1] - dt * 11.5;
@@ -1920,7 +2069,7 @@ export class Level {
       this.rainPosAttr.needsUpdate = true;
     }
 
-    // Partiküller
+    // Havuzlu partiküller (sıfır bellek tahsisi / dispose yok)
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -1928,8 +2077,7 @@ export class Level {
       p.mesh.position.addScaledVector(p.vel, dt);
       p.mesh.material.opacity = Math.max(0, p.life / p.maxLife);
       if (p.life <= 0) {
-        this.scene.remove(p.mesh);
-        p.mesh.material.dispose();
+        p.mesh.visible = false;
         this.particles.splice(i, 1);
       }
     }
@@ -1942,7 +2090,24 @@ export class Level {
   }
 
   dispose(): void {
-    for (const p of this.particles) { this.scene.remove(p.mesh); p.mesh.material.dispose(); }
     this.particles = [];
+    for (const sp of this.particlePool) this.scene.remove(sp);
+    this.particlePool = [];
+    for (const inf of this.infected) inf.dispose();
+    for (const d of this.doors) d.dispose();
+    for (const g of this.ownedGeos) g.dispose();
+    this.ownedGeos = [];
+    for (const m of this.ownedMats) m.dispose();
+    this.ownedMats = [];
+    for (const t of this.ownedTexs) t.dispose();
+    this.ownedTexs = [];
+    this.termScreen?.texture.dispose();
+    this.genScreen?.texture.dispose();
+    this.ventScreen?.texture.dispose();
+    if (this.rainPoints) {
+      this.rainPoints.geometry.dispose();
+      (this.rainPoints.material as THREE.Material).dispose();
+      this.rainPoints = null;
+    }
   }
 }

@@ -12,7 +12,7 @@ import { TestArena } from '../world/TestArena';
 import { LookdevEvac } from '../world/LookdevEvac';
 import { HUD, ScreenMode } from '../ui/HUD';
 import {
-  CheckpointId, CheckpointSave, GraphicsProfile, loadCheckpoint, loadSettings, saveCheckpoint, saveSettings, Settings,
+  applyGraphicsPreset, CheckpointId, CheckpointSave, FpsLimit, GraphicsProfile, loadCheckpoint, loadSettings, saveCheckpoint, saveSettings, Settings,
 } from '../save/Save';
 import { Infected, WorldCtx } from '../enemies/Infected';
 import { isInfectedGlbLoaded, preloadInfectedModel, setLegacyDoctorMode } from '../enemies/InfectedModelLoader';
@@ -61,7 +61,18 @@ export class Game {
   private fps = 60;
   private frameMs = 16.6;
   private recentFrameSamples: { t: number; ms: number }[] = [];
+  private recent5sMs: number[] = [];
   private worst10sMs = 16.6;
+  private nextFrameDueMs = 0;
+  private dynamicScaleOffset = 0;
+  private autoResTimer = 0;
+  private autoResGoodStreak = 0;
+  private autoResSumMs = 0;
+  private autoResFrames = 0;
+  private activeSpikeName = '';
+  private activeSpikePeakMs = 0;
+  private activeSpikeUntil = 0;
+  private lastInteractionEvent: { name: string; peakMs: number } | null = null;
   private lockWanted = false;
   private raf = 0;
   private shotBlockSprint = 0;
@@ -122,6 +133,10 @@ export class Game {
       onRestart: () => this.restartGame(),
       onMenu: () => this.goToMenu(),
       onSettingsChange: (s) => this.applySettings(s),
+      onSettingsPreview: (s) => {
+        this.audio.setVolume(s.volume);
+        this.renderer.toneMappingExposure = 1.25 * (s.brightness / 100);
+      },
       onDataChoice: (choice) => this.handleDataCenterChoice(choice),
       onTerminalClose: () => this.closeDataCenterTerminal(),
     });
@@ -148,7 +163,14 @@ export class Game {
   /** Ağır başlangıç işlerini (dokular, tesis, GLB, paralel shader derleme) kareler arasına bölerek yürütür. */
   private async bootAsync(maxAniso: number, startArena: boolean, doctor4x: boolean, startLookdev = false): Promise<void> {
     const tBoot = performance.now();
-    const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    // Ön planda bir sonraki çizim karesini bekler; sekme arka plandaysa setTimeout ile yüklemenin durmasını önler
+    const yieldFrame = () =>
+      new Promise<void>((r) => {
+        let done = false;
+        const go = () => { if (!done) { done = true; r(); } };
+        requestAnimationFrame(go);
+        setTimeout(go, 60);
+      });
 
     // İlk yükleme ekranının hemen çizilmesi için bir kare bekle
     this.hud.setLoadingStage('Dokular hazırlanıyor...');
@@ -203,7 +225,7 @@ export class Game {
     this.isLookdev = lookdevMode;
     this.isArena = !lookdevMode && Boolean(import.meta.env.DEV && arenaMode);
     if (this.level) {
-      this.weaponView?.clearCasings();
+      this.weaponView?.dispose();
       this.level.dispose();
     }
 
@@ -359,7 +381,7 @@ export class Game {
     while (this.camera.children.length > 0) this.camera.remove(this.camera.children[0]);
     this.camera.add(this.weaponView.root, this.flashlight, this.flashTarget);
     this.level.scene.add(this.camera);
-    this.applyGraphicsProfile(this.settings.graphics);
+    this.applyDisplaySettings(this.settings);
     if (compileSync) void this.precompileShadersAsync();
 
     this.elapsed = 0;
@@ -367,40 +389,65 @@ export class Game {
     this.shotBlockSprint = 0;
   }
 
-  private applyGraphicsProfile(profile: GraphicsProfile): void {
-    const dpr = window.devicePixelRatio || 1;
-    const ratio = profile === 'low' ? 0.72 : profile === 'high' ? Math.min(Math.max(dpr, 1.25), 2) : 1.0;
-    this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  private applyDisplaySettings(s: Settings): void {
+    const effDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const effectiveScale = Math.max(60, Math.min(125, s.renderScale + (s.autoResolution ? this.dynamicScaleOffset : 0)));
+    const targetRatio = effDpr * (effectiveScale / 100);
+    if (Math.abs(this.renderer.getPixelRatio() - targetRatio) > 0.005) {
+      this.renderer.setPixelRatio(targetRatio);
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    }
 
-    const shadowsOn = profile !== 'low' && this.settings.shadows;
-    this.renderer.shadowMap.enabled = shadowsOn;
-    this.renderer.shadowMap.type = profile === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.toneMappingExposure = 1.25 * (s.brightness / 100);
+
+    const shadowsOn = s.shadowQuality !== 'off';
+    const wantType = s.shadowQuality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (this.renderer.shadowMap.enabled !== shadowsOn || this.renderer.shadowMap.type !== wantType) {
+      this.renderer.shadowMap.enabled = shadowsOn;
+      this.renderer.shadowMap.type = wantType;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
     if (this.flashlight) {
       this.flashlight.castShadow = shadowsOn;
-      const sz = profile === 'high' ? 1024 : 512;
-      if (this.flashlight.shadow.mapSize.x !== sz) {
+      const sz = s.shadowQuality === 'high' ? 1536 : s.shadowQuality === 'low' ? 512 : 1024;
+      if (!shadowsOn) {
+        if (this.flashlight.shadow.map) {
+          this.flashlight.shadow.map.dispose();
+          this.flashlight.shadow.map = null;
+        }
+      } else if (this.flashlight.shadow.mapSize.x !== sz) {
         this.flashlight.shadow.mapSize.set(sz, sz);
         this.flashlight.shadow.map?.dispose();
         this.flashlight.shadow.map = null;
       }
     }
+
+    const effScale = s.effectsQuality === 'low' ? 0.35 : s.effectsQuality === 'high' ? 1.0 : 0.7;
+    this.weaponView?.setEffectScale(effScale);
     if (this.level instanceof Level) {
-      this.level.applyGraphicsProfile(profile);
+      this.level.applyEffectsQuality(s.effectsQuality);
     }
   }
 
   private applySettings(s: Settings): void {
-    this.settings = s;
-    saveSettings(s);
-    this.audio.setVolume(s.volume);
-    this.applyGraphicsProfile(s.graphics);
+    this.settings = { ...s };
+    if (!s.autoResolution) this.dynamicScaleOffset = 0;
+    this.nextFrameDueMs = 0;
+    saveSettings(this.settings);
+    this.audio.setVolume(this.settings.volume);
+    this.applyDisplaySettings(this.settings);
     if (this.mode !== 'playing') {
-      this.camera.fov = s.fov;
+      this.camera.fov = this.settings.fov;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  private beginInteractionSpike(name: string): void {
+    this.activeSpikeName = name;
+    this.activeSpikePeakMs = this.frameMs;
+    this.activeSpikeUntil = this.time + 1.5;
+    this.lastInteractionEvent = { name, peakMs: this.frameMs };
   }
 
   private onResize(): void {
@@ -529,22 +576,37 @@ export class Game {
     return true;
   }
 
-  /** Three.js compileAsync() (KHR_parallel_shader_compile) ile ana iş parçacığını kilitlemeden gölgelendiricileri derler. */
+  /** Three.js compileAsync() + tekilleştirilmiş GPU doku yükleme ile açılışı uzatmadan ilk silah/ateş takılmalarını önler. */
   private async precompileShadersAsync(): Promise<void> {
     if (!this.level || !this.flashlight) return;
     const prevInt = this.flashlight.intensity;
+    const prevWvVis = this.weaponView?.root.visible ?? true;
     this.flashlight.intensity = this.isArena ? 6.2 : 11.2;
-    this.weaponView?.setAllVisibleForPrecompile(true);
+    const uniqTex = new Set<THREE.Texture>();
+    if (this.weaponView) {
+      this.weaponView.root.visible = true;
+      this.weaponView.setAllVisibleForPrecompile(true);
+      for (const t of this.weaponView.getWarmupTextures()) uniqTex.add(t);
+    }
+    if (this.level instanceof Level) {
+      this.level.setWarmupState(true);
+      for (const t of this.level.getWarmupTextures()) uniqTex.add(t);
+    }
+    if (typeof this.renderer.initTexture === 'function') {
+      for (const t of uniqTex) this.renderer.initTexture(t);
+    }
     try {
       if (typeof this.renderer.compileAsync === 'function') {
         await this.renderer.compileAsync(this.level.scene, this.camera);
       } else {
         this.renderer.compile(this.level.scene, this.camera);
       }
-      // İlk silah alımında doku/VBO yükleme takılmasını önlemek için yükleme ekranında 1 ısınma karesi çiz
-      this.renderer.render(this.level.scene, this.camera);
     } finally {
-      this.weaponView?.setAllVisibleForPrecompile(false);
+      if (this.level instanceof Level) this.level.setWarmupState(false);
+      if (this.weaponView) {
+        this.weaponView.setAllVisibleForPrecompile(false);
+        this.weaponView.root.visible = prevWvVis;
+      }
       this.flashlight.intensity = prevInt;
     }
   }
@@ -828,6 +890,7 @@ export class Game {
     const near = this.findNearestInteractable();
     if (this.input.hit('KeyE')) {
       if (near) {
+        this.beginInteractionSpike(near.id);
         near.used = true;
         near.onUse();
       } else if (this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6) {
@@ -918,9 +981,19 @@ export class Game {
 
   private loop(ts: number): void {
     this.raf = requestAnimationFrame((t) => this.loop(t));
+
+    // FPS sınırı: atlanan karelerde input temizlenmez, hareket/ateş hızı değişmez
+    if (this.settings.fpsLimit > 0) {
+      if (this.nextFrameDueMs === 0) this.nextFrameDueMs = ts;
+      if (ts < this.nextFrameDueMs - 0.35) return;
+      const interval = 1000 / this.settings.fpsLimit;
+      this.nextFrameDueMs = Math.max(ts - interval, this.nextFrameDueMs + interval);
+      if (ts - this.nextFrameDueMs > 100) this.nextFrameDueMs = ts;
+    }
+
     const rawDt = (ts - this.lastTs) / 1000;
     this.lastTs = ts;
-    const dt = Math.min(0.05, Math.max(0.0001, rawDt));
+    const dt = Math.min(0.1, Math.max(0.0001, rawDt));
     this.time += dt;
 
     const rawMs = rawDt * 1000;
@@ -930,9 +1003,50 @@ export class Game {
       while (this.recentFrameSamples.length > 0 && this.recentFrameSamples[0].t < cutoff) {
         this.recentFrameSamples.shift();
       }
+      if (this.hud.isPerfVisible) {
+        this.recent5sMs.push(rawMs);
+        if (this.recent5sMs.length > 220) this.recent5sMs.shift();
+      }
       let mx = 0;
       for (const s of this.recentFrameSamples) if (s.ms > mx) mx = s.ms;
       this.worst10sMs = mx;
+
+      // Etkileşim pik takibi (1.5 sn pencere)
+      if (this.time <= this.activeSpikeUntil && this.activeSpikeName) {
+        if (rawMs > this.activeSpikePeakMs) {
+          this.activeSpikePeakMs = rawMs;
+          this.lastInteractionEvent = { name: this.activeSpikeName, peakMs: rawMs };
+        }
+      }
+
+      // Otomatik çözünürlük (yalnızca oynanışta, sürekli yük altında kademeli tepki)
+      if (this.mode === 'playing' && this.settings.autoResolution) {
+        this.autoResTimer += rawDt;
+        this.autoResSumMs += rawMs;
+        this.autoResFrames++;
+        if (this.autoResTimer >= 1.5 && this.autoResFrames > 10) {
+          const avgFps = 1000 / (this.autoResSumMs / this.autoResFrames);
+          const target = this.settings.autoResTarget;
+          if (avgFps < target * 0.92) {
+            this.autoResGoodStreak = 0;
+            const nextOff = Math.max(60 - this.settings.renderScale, this.dynamicScaleOffset - 5);
+            if (nextOff !== this.dynamicScaleOffset) {
+              this.dynamicScaleOffset = nextOff;
+              this.applyDisplaySettings(this.settings);
+            }
+          } else if (avgFps >= target * 0.99 && this.dynamicScaleOffset < 0) {
+            this.autoResGoodStreak += this.autoResTimer;
+            if (this.autoResGoodStreak >= 3.0) {
+              this.autoResGoodStreak = 0;
+              this.dynamicScaleOffset = Math.min(0, this.dynamicScaleOffset + 3);
+              this.applyDisplaySettings(this.settings);
+            }
+          }
+          this.autoResTimer = 0;
+          this.autoResSumMs = 0;
+          this.autoResFrames = 0;
+        }
+      }
     }
 
     this.fpsAcc += rawDt;
@@ -941,17 +1055,24 @@ export class Game {
       this.fps = this.fpsFrames / this.fpsAcc;
       this.frameMs = (this.fpsAcc / this.fpsFrames) * 1000;
       this.fpsAcc = 0; this.fpsFrames = 0;
-      const resStr = `${this.renderer.domElement.width}x${this.renderer.domElement.height}`;
-      this.hud.updatePerf(
-        this.fps,
-        this.frameMs,
-        this.worst10sMs,
-        this.renderer.info.render.calls,
-        this.renderer.info.render.triangles,
-        resStr,
-        this.rendererName,
-        this.settings.graphics,
-      );
+      if (this.hud.isPerfVisible) {
+        const effScale = Math.max(60, Math.min(125, this.settings.renderScale + (this.settings.autoResolution ? this.dynamicScaleOffset : 0)));
+        const resStr = `${this.renderer.domElement.width}x${this.renderer.domElement.height} (${effScale}%)`;
+        const profLabel =
+          this.settings.graphics === 'low' ? 'Düşük' : this.settings.graphics === 'high' ? 'Yüksek' : this.settings.graphics === 'custom' ? 'Özel' : 'Orta';
+        this.hud.updatePerf(
+          this.fps,
+          this.frameMs,
+          this.worst10sMs,
+          this.renderer.info.render.calls,
+          this.renderer.info.render.triangles,
+          resStr,
+          this.rendererName,
+          profLabel,
+          this.lastInteractionEvent,
+          this.recent5sMs,
+        );
+      }
     }
 
     if (this.input.hit('F3')) this.hud.togglePerf();
@@ -983,7 +1104,7 @@ export class Game {
         : { dYaw: 0, dPitch: 0 };
       this.recoil.onPlayerLook(lookDelta.dYaw, lookDelta.dPitch);
 
-      this.acc = Math.min(0.1, this.acc + dt);
+      this.acc = Math.min(0.15, this.acc + dt);
       while (this.acc >= FIXED_DT && this.mode === 'playing') {
         this.stepFixed(FIXED_DT);
         this.acc -= FIXED_DT;
@@ -997,7 +1118,8 @@ export class Game {
 
       this.recoil.update(dt);
       const isAds = this.player.ads || this.forceAds;
-      this.player.applyCamera(this.camera, this.time, this.recoil.camPitch, this.recoil.camYaw);
+      const shakeScale = this.settings.cameraShake / 100;
+      this.player.applyCamera(this.camera, this.time, this.recoil.camPitch, this.recoil.camYaw, shakeScale);
       this.weaponView.update(dt, this.weapons.active, {
         ads: isAds,
         sprinting: this.player.sprinting && !isAds,
@@ -1009,6 +1131,7 @@ export class Game {
         recoilPitch: this.recoil.weaponPitch,
         recoilRoll: this.recoil.weaponRoll,
         time: this.time,
+        swayScale: shakeScale,
         onCasingBounce: (p) => this.audio.casing(p),
       });
 
@@ -1066,6 +1189,12 @@ export class Game {
           frameMs: Number(this.frameMs.toFixed(2)),
           drawCalls: this.renderer.info.render.calls,
           triangles: this.renderer.info.render.triangles,
+          memory: {
+            geometries: this.renderer.info.memory.geometries,
+            textures: this.renderer.info.memory.textures,
+          },
+          lastInteractionEvent: this.lastInteractionEvent,
+          settings: { ...this.settings },
           webgl2: this.renderer.capabilities.isWebGL2,
           rendererName: this.rendererName,
           graphicsProfile: this.settings.graphics,
@@ -1149,8 +1278,34 @@ export class Game {
       wakeEnemy: (idx: number) => { this.level.infected[idx]?.wake(0); },
       continueCheckpoint: () => this.continueFromCheckpoint(false),
       setGraphicsProfile: (profile: GraphicsProfile) => {
-        const p: GraphicsProfile = profile === 'low' || profile === 'high' ? profile : 'medium';
-        this.applySettings({ ...this.settings, graphics: p, shadows: p !== 'low' });
+        if (profile === 'low' || profile === 'medium' || profile === 'high') {
+          const next = applyGraphicsPreset(this.settings, profile);
+          this.applySettings(next);
+          this.hud.syncCommittedSettings(next);
+        }
+      },
+      setFpsLimit: (fps: FpsLimit) => {
+        const next = { ...this.settings, fpsLimit: fps };
+        this.applySettings(next);
+        this.hud.syncCommittedSettings(next);
+      },
+      openSettings: (tab: 'video' | 'audio' | 'controls' = 'video') => {
+        this.hud.openSettings(tab);
+      },
+      exportPerfReport: () => {
+        if (!import.meta.env.DEV) return null;
+        return {
+          fps: Number(this.fps.toFixed(1)),
+          frameMs: Number(this.frameMs.toFixed(2)),
+          worst10sMs: Number(this.worst10sMs.toFixed(1)),
+          drawCalls: this.renderer.info.render.calls,
+          triangles: this.renderer.info.render.triangles,
+          memory: { ...this.renderer.info.memory },
+          renderResolution: `${this.renderer.domElement.width}x${this.renderer.domElement.height}`,
+          graphics: this.settings.graphics,
+          lastInteractionEvent: this.lastInteractionEvent,
+          loadTimings: { ...this.loadTimings },
+        };
       },
       getRecoil: () => ({
         weaponKick: Number(this.recoil.weaponKick.toFixed(4)),

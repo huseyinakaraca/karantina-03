@@ -1,4 +1,12 @@
-import type { Settings } from '../save/Save';
+import {
+  applyGraphicsPreset,
+  DEFAULT_SETTINGS,
+  EffectsQuality,
+  FpsLimit,
+  GraphicsProfile,
+  Settings,
+  ShadowQuality,
+} from '../save/Save';
 import { DataCenterChoice, PERSONNEL_POOL, PersonnelMatch } from '../core/Campaign';
 
 export type ScreenMode = 'loading' | 'menu' | 'playing' | 'paused' | 'terminal' | 'dead' | 'victory';
@@ -32,6 +40,7 @@ export interface HudCallbacks {
   onRestart(): void;
   onMenu(): void;
   onSettingsChange(s: Settings): void;
+  onSettingsPreview?(s: Settings): void;
   onDataChoice?(choice: Exclude<DataCenterChoice, null>): void;
   onTerminalClose?(): void;
 }
@@ -61,6 +70,9 @@ export class HUD {
   private ammoRes!: HTMLElement;
   private ammoStatus!: HTMLElement;
   private perfEl!: HTMLElement;
+  private perfTextEl!: HTMLElement;
+  private perfCanvas!: HTMLCanvasElement;
+  private perfCtx: CanvasRenderingContext2D | null = null;
   private loadingEl!: HTMLElement;
   private loadingStageEl!: HTMLElement;
   private playBtn!: HTMLButtonElement;
@@ -84,10 +96,17 @@ export class HUD {
   private hitTimer = 0;
   private subBack: 'menu' | 'paused' = 'menu';
   private perfVisible = false;
+  private draftSettings: Settings;
+  private syncSettingsForm!: () => void;
 
   constructor(container: HTMLElement, private settings: Settings, private cb: HudCallbacks) {
     this.root = container;
+    this.draftSettings = { ...settings };
     this.build();
+  }
+
+  get isPerfVisible(): boolean {
+    return this.perfVisible;
   }
 
   private build(): void {
@@ -101,7 +120,10 @@ export class HUD {
           <div class="label">GÖREV</div>
           <div id="hud-obj">Güvenlik terminalini incele</div>
         </div>
-        <div class="hud-perf" id="hud-perf"></div>
+        <div class="hud-perf" id="hud-perf">
+          <div id="hud-perf-text"></div>
+          <canvas class="hud-perf-graph" id="hud-perf-canvas" width="196" height="32"></canvas>
+        </div>
         <div class="hud-toast" id="hud-toast"></div>
         <div class="hud-crosshair" id="hud-cross">
           <span class="bar top"></span><span class="bar bot"></span>
@@ -180,40 +202,130 @@ export class HUD {
       </div>
 
       <div class="overlay" id="scr-settings">
-        <div class="panel">
-          <div class="tag">SİSTEM</div>
-          <h2>AYARLAR</h2>
-          <div class="setting-row">
-            <label for="opt-sens">Fare Hassasiyeti</label>
-            <input type="range" id="opt-sens" min="0.2" max="3" step="0.05" value="${this.settings.sensitivity}" />
-            <span class="val" id="val-sens">${this.settings.sensitivity.toFixed(2)}</span>
+        <div class="panel settings-panel">
+          <div class="tag">SİSTEM · AYARLAR</div>
+          <h2 style="margin-bottom:10px">AYARLAR</h2>
+          <div class="settings-tabs" role="tablist">
+            <button class="settings-tab active" data-tab="video" role="tab">Görüntü</button>
+            <button class="settings-tab" data-tab="audio" role="tab">Ses &amp; Oynanış</button>
+            <button class="settings-tab" data-tab="controls" role="tab">Kontroller</button>
           </div>
-          <div class="setting-row">
-            <label for="opt-fov">Görüş Alanı (FOV)</label>
-            <input type="range" id="opt-fov" min="60" max="100" step="1" value="${this.settings.fov}" />
-            <span class="val" id="val-fov">${this.settings.fov}°</span>
+          <div class="settings-body">
+            <div class="settings-pane active" id="pane-video">
+              <div class="setting-row">
+                <label for="opt-graphics">Grafik Kalitesi</label>
+                <select id="opt-graphics">
+                  <option value="low">Düşük</option>
+                  <option value="medium">Orta</option>
+                  <option value="high">Yüksek</option>
+                  <option value="custom">Özel</option>
+                </select>
+                <span class="val" id="val-graphics">Orta</span>
+              </div>
+              <div class="setting-row">
+                <label for="opt-scale">Çizim Ölçeği</label>
+                <input type="range" id="opt-scale" min="60" max="125" step="5" value="${this.settings.renderScale}" />
+                <span class="val" id="val-scale" style="min-width:118px">${this.settings.renderScale}%</span>
+              </div>
+              <div class="setting-row">
+                <label for="opt-fps">FPS Sınırı</label>
+                <select id="opt-fps">
+                  <option value="30">30 FPS</option>
+                  <option value="60">60 FPS</option>
+                  <option value="90">90 FPS</option>
+                  <option value="120">120 FPS</option>
+                  <option value="144">144 FPS</option>
+                  <option value="0">Sınırsız (Monitör VSync)</option>
+                </select>
+                <span class="val" id="val-fps">Sınırsız</span>
+              </div>
+              <div class="setting-note">Tarayıcı üst sınırı monitör yenileme hızına (VSync) bağlıdır; hareket ve ateş hızı FPS’ten bağımsızdır.</div>
+              <div class="setting-row">
+                <label for="opt-shadow-q">Gölgeler</label>
+                <select id="opt-shadow-q">
+                  <option value="off">Kapalı</option>
+                  <option value="low">Düşük (512)</option>
+                  <option value="medium">Orta (1024)</option>
+                  <option value="high">Yüksek (1536)</option>
+                </select>
+                <span class="val" id="val-shadow-q">Orta</span>
+              </div>
+              <div class="setting-row">
+                <label for="opt-effects">Efekt Yoğunluğu</label>
+                <select id="opt-effects">
+                  <option value="low">Düşük</option>
+                  <option value="medium">Orta</option>
+                  <option value="high">Yüksek</option>
+                </select>
+                <span class="val" id="val-effects">Orta</span>
+              </div>
+              <div class="setting-row">
+                <label for="opt-bright">Parlaklık</label>
+                <input type="range" id="opt-bright" min="70" max="140" step="5" value="${this.settings.brightness}" />
+                <span class="val" id="val-bright">${this.settings.brightness}%</span>
+              </div>
+              <div class="cal-strip" id="cal-strip" title="Parlaklık kalibrasyonu">
+                <div class="cal-box cal-dark">KARANLIK DEPO</div>
+                <div class="cal-box cal-mid">ORTA TON</div>
+                <div class="cal-box cal-bright">AÇIK TERMİNAL</div>
+              </div>
+              <div class="setting-row">
+                <label for="opt-autores">Otomatik Çözünürlük</label>
+                <select id="opt-autores">
+                  <option value="off">Kapalı</option>
+                  <option value="60">Hedef 60 FPS</option>
+                  <option value="90">Hedef 90 FPS</option>
+                </select>
+                <span class="val" id="val-autores">Kapalı</span>
+              </div>
+              <div class="setting-row">
+                <label>Tam Ekran</label>
+                <button class="btn" id="btn-fullscreen" style="padding:6px 14px;min-width:150px;text-align:center">Kapalı</button>
+                <span class="val" id="val-fullscreen">Pencere</span>
+              </div>
+            </div>
+
+            <div class="settings-pane" id="pane-audio">
+              <div class="setting-row">
+                <label for="opt-vol">Ses Düzeyi</label>
+                <input type="range" id="opt-vol" min="0" max="1" step="0.05" value="${this.settings.volume}" />
+                <span class="val" id="val-vol">${Math.round(this.settings.volume * 100)}%</span>
+              </div>
+              <div class="setting-row">
+                <label for="opt-sens">Fare Hassasiyeti</label>
+                <input type="range" id="opt-sens" min="0.2" max="3" step="0.05" value="${this.settings.sensitivity}" />
+                <span class="val" id="val-sens">${this.settings.sensitivity.toFixed(2)}</span>
+              </div>
+              <div class="setting-row">
+                <label for="opt-fov">Görüş Alanı (FOV)</label>
+                <input type="range" id="opt-fov" min="60" max="100" step="1" value="${this.settings.fov}" />
+                <span class="val" id="val-fov">${this.settings.fov}°</span>
+              </div>
+              <div class="setting-row">
+                <label for="opt-shake">Kamera Sallantısı / Salınım</label>
+                <input type="range" id="opt-shake" min="0" max="100" step="5" value="${this.settings.cameraShake}" />
+                <span class="val" id="val-shake">${this.settings.cameraShake}%</span>
+              </div>
+              <div class="setting-note">Kamera sallantısını azaltmak yalnızca görsel salınımı düşürür; nişan ve isabet hesabı değişmez.</div>
+            </div>
+
+            <div class="settings-pane" id="pane-controls">
+              <div class="controls-grid" style="margin-bottom:6px">
+                <kbd>W A S D</kbd><span>Hareket</span>
+                <kbd>Fare</kbd><span>Bakış (Pointer Lock)</span>
+                <kbd>1–4 / Tekerlek</kbd><span>Silah Değiştir</span>
+                <kbd>Sol / Sağ Tık</kbd><span>Ateş Et / Nişan Al</span>
+                <kbd>Shift / Ctrl</kbd><span>Koş / Çömel</span>
+                <kbd>Space / R</kbd><span>Zıpla / Doldur</span>
+                <kbd>F / E</kbd><span>El Feneri / Etkileşim</span>
+                <kbd>F3 / Esc</kbd><span>Performans / Duraklat</span>
+              </div>
+            </div>
           </div>
-          <div class="setting-row">
-            <label for="opt-vol">Ses Düzeyi</label>
-            <input type="range" id="opt-vol" min="0" max="1" step="0.05" value="${this.settings.volume}" />
-            <span class="val" id="val-vol">${Math.round(this.settings.volume * 100)}%</span>
-          </div>
-          <div class="setting-row">
-            <label for="opt-graphics">Grafik Profili</label>
-            <select id="opt-graphics" style="background:#0f181c;color:#e4ecee;border:1px solid rgba(130,175,185,0.35);padding:5px 10px;border-radius:3px;font:inherit">
-              <option value="low" ${this.settings.graphics === 'low' ? 'selected' : ''}>Düşük</option>
-              <option value="medium" ${this.settings.graphics === 'medium' ? 'selected' : ''}>Orta</option>
-              <option value="high" ${this.settings.graphics === 'high' ? 'selected' : ''}>Yüksek</option>
-            </select>
-            <span class="val" id="val-graphics">${this.settings.graphics === 'low' ? 'Düşük' : this.settings.graphics === 'high' ? 'Yüksek' : 'Orta'}</span>
-          </div>
-          <div class="setting-row">
-            <label for="opt-shadows">Gölgeler</label>
-            <input type="checkbox" id="opt-shadows" ${this.settings.shadows ? 'checked' : ''} />
-            <span class="val"></span>
-          </div>
-          <div class="btn-col" style="margin-top:16px">
-            <button class="btn primary" id="btn-settings-back">Geri</button>
+          <div class="settings-footer">
+            <button class="btn primary" id="btn-settings-apply">Uygula</button>
+            <button class="btn" id="btn-settings-reset">Varsayılana Dön</button>
+            <button class="btn" id="btn-settings-cancel">İptal</button>
           </div>
         </div>
       </div>
@@ -313,6 +425,9 @@ export class HUD {
     this.ammoRes = q('#hud-res');
     this.ammoStatus = q('#hud-ammo-status');
     this.perfEl = q('#hud-perf');
+    this.perfTextEl = q('#hud-perf-text');
+    this.perfCanvas = q('#hud-perf-canvas') as HTMLCanvasElement;
+    this.perfCtx = this.perfCanvas.getContext('2d');
     this.loadingEl = q('#scr-loading');
     this.loadingStageEl = q('#loading-stage');
     this.playBtn = q('#btn-play') as HTMLButtonElement;
@@ -349,45 +464,181 @@ export class HUD {
     q('#btn-vic-restart').onclick = () => this.cb.onRestart();
     q('#btn-vic-menu').onclick = () => this.cb.onMenu();
 
-    q('#btn-menu-settings').onclick = () => { this.subBack = 'menu'; this.showSub('settings'); };
-    q('#btn-pause-settings').onclick = () => { this.subBack = 'paused'; this.showSub('settings'); };
-    q('#btn-menu-controls').onclick = () => { this.subBack = 'menu'; this.showSub('controls'); };
-    q('#btn-pause-controls').onclick = () => { this.subBack = 'paused'; this.showSub('controls'); };
-    q('#btn-settings-back').onclick = () => this.setMode(this.subBack);
+    q('#btn-menu-settings').onclick = () => { this.subBack = 'menu'; this.openSettings('video'); };
+    q('#btn-pause-settings').onclick = () => { this.subBack = 'paused'; this.openSettings('video'); };
+    q('#btn-menu-controls').onclick = () => { this.subBack = 'menu'; this.openSettings('controls'); };
+    q('#btn-pause-controls').onclick = () => { this.subBack = 'paused'; this.openSettings('controls'); };
     q('#btn-controls-back').onclick = () => this.setMode(this.subBack);
 
+    const tabBtns = Array.from(this.root.querySelectorAll<HTMLElement>('.settings-tab'));
+    const switchTab = (tab: string) => {
+      tabBtns.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+      ['video', 'audio', 'controls'].forEach((id) => q(`#pane-${id}`).classList.toggle('active', id === tab));
+    };
+    tabBtns.forEach((b) => { b.onclick = () => switchTab(b.dataset.tab || 'video'); });
+
+    const gfx = q('#opt-graphics') as HTMLSelectElement;
+    const scale = q('#opt-scale') as HTMLInputElement;
+    const fpsSel = q('#opt-fps') as HTMLSelectElement;
+    const shSel = q('#opt-shadow-q') as HTMLSelectElement;
+    const effSel = q('#opt-effects') as HTMLSelectElement;
+    const bright = q('#opt-bright') as HTMLInputElement;
+    const autoRes = q('#opt-autores') as HTMLSelectElement;
+    const fsBtn = q('#btn-fullscreen');
     const sens = q('#opt-sens') as HTMLInputElement;
     const fov = q('#opt-fov') as HTMLInputElement;
     const vol = q('#opt-vol') as HTMLInputElement;
-    const gfx = q('#opt-graphics') as HTMLSelectElement;
-    const sh = q('#opt-shadows') as HTMLInputElement;
+    const shake = q('#opt-shake') as HTMLInputElement;
+    const calStrip = q('#cal-strip');
+
+    const labelGfx = (g: GraphicsProfile) =>
+      g === 'low' ? 'Düşük' : g === 'high' ? 'Yüksek' : g === 'custom' ? 'Özel' : 'Orta';
+    const labelQ = (v: string) =>
+      v === 'off' ? 'Kapalı' : v === 'low' ? 'Düşük' : v === 'high' ? 'Yüksek' : 'Orta';
+
+    const updateFullscreenUi = () => {
+      const on = Boolean(document.fullscreenElement);
+      fsBtn.textContent = on ? 'Tam Ekrandan Çık' : 'Tam Ekran Yap';
+      q('#val-fullscreen').textContent = on ? 'Açık' : 'Pencere';
+    };
+    document.addEventListener('fullscreenchange', updateFullscreenUi);
+    fsBtn.onclick = () => {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {});
+      } else {
+        void document.documentElement.requestFullscreen?.().catch(() => {});
+      }
+    };
+
+    const updateResReadout = (sc: number) => {
+      const effDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rw = Math.max(320, Math.round(window.innerWidth * effDpr * (sc / 100)));
+      const rh = Math.max(180, Math.round(window.innerHeight * effDpr * (sc / 100)));
+      q('#val-scale').textContent = `${sc}% · ${rw}×${rh}`;
+    };
+
+    this.syncSettingsForm = () => {
+      const d = this.draftSettings;
+      gfx.value = d.graphics;
+      q('#val-graphics').textContent = labelGfx(d.graphics);
+      scale.value = String(d.renderScale);
+      updateResReadout(d.renderScale);
+      fpsSel.value = String(d.fpsLimit);
+      q('#val-fps').textContent = d.fpsLimit === 0 ? 'Sınırsız' : `${d.fpsLimit} FPS`;
+      shSel.value = d.shadowQuality;
+      q('#val-shadow-q').textContent = labelQ(d.shadowQuality);
+      effSel.value = d.effectsQuality;
+      q('#val-effects').textContent = labelQ(d.effectsQuality);
+      bright.value = String(d.brightness);
+      q('#val-bright').textContent = `${d.brightness}%`;
+      calStrip.style.filter = `brightness(${(d.brightness / 100).toFixed(2)})`;
+      autoRes.value = d.autoResolution ? String(d.autoResTarget) : 'off';
+      q('#val-autores').textContent = d.autoResolution ? `${d.autoResTarget} FPS` : 'Kapalı';
+      vol.value = String(d.volume);
+      q('#val-vol').textContent = `${Math.round(d.volume * 100)}%`;
+      sens.value = String(d.sensitivity);
+      q('#val-sens').textContent = d.sensitivity.toFixed(2);
+      fov.value = String(d.fov);
+      q('#val-fov').textContent = `${d.fov}°`;
+      shake.value = String(d.cameraShake);
+      q('#val-shake').textContent = `${d.cameraShake}%`;
+      updateFullscreenUi();
+    };
+
     gfx.onchange = () => {
-      const p = (gfx.value === 'low' || gfx.value === 'high' ? gfx.value : 'medium') as Settings['graphics'];
-      this.settings.graphics = p;
-      this.settings.shadows = p !== 'low';
-      sh.checked = this.settings.shadows;
-      q('#val-graphics').textContent = p === 'low' ? 'Düşük' : p === 'high' ? 'Yüksek' : 'Orta';
-      this.cb.onSettingsChange({ ...this.settings });
+      const v = gfx.value as GraphicsProfile;
+      if (v === 'low' || v === 'medium' || v === 'high') {
+        this.draftSettings = applyGraphicsPreset(this.draftSettings, v);
+      } else {
+        this.draftSettings.graphics = 'custom';
+      }
+      this.syncSettingsForm();
     };
-    sens.oninput = () => {
-      this.settings.sensitivity = parseFloat(sens.value);
-      q('#val-sens').textContent = this.settings.sensitivity.toFixed(2);
-      this.cb.onSettingsChange({ ...this.settings });
+    scale.oninput = () => {
+      this.draftSettings.renderScale = parseInt(scale.value, 10);
+      this.draftSettings.graphics = 'custom';
+      this.syncSettingsForm();
     };
-    fov.oninput = () => {
-      this.settings.fov = parseInt(fov.value, 10);
-      q('#val-fov').textContent = `${this.settings.fov}°`;
-      this.cb.onSettingsChange({ ...this.settings });
+    fpsSel.onchange = () => {
+      this.draftSettings.fpsLimit = parseInt(fpsSel.value, 10) as FpsLimit;
+      this.syncSettingsForm();
+    };
+    shSel.onchange = () => {
+      this.draftSettings.shadowQuality = shSel.value as ShadowQuality;
+      this.draftSettings.shadows = this.draftSettings.shadowQuality !== 'off';
+      this.draftSettings.graphics = 'custom';
+      this.syncSettingsForm();
+    };
+    effSel.onchange = () => {
+      this.draftSettings.effectsQuality = effSel.value as EffectsQuality;
+      this.draftSettings.graphics = 'custom';
+      this.syncSettingsForm();
+    };
+    bright.oninput = () => {
+      this.draftSettings.brightness = parseInt(bright.value, 10);
+      this.syncSettingsForm();
+      this.cb.onSettingsPreview?.({ ...this.draftSettings });
+    };
+    autoRes.onchange = () => {
+      if (autoRes.value === 'off') {
+        this.draftSettings.autoResolution = false;
+      } else {
+        this.draftSettings.autoResolution = true;
+        this.draftSettings.autoResTarget = autoRes.value === '90' ? 90 : 60;
+      }
+      this.syncSettingsForm();
     };
     vol.oninput = () => {
-      this.settings.volume = parseFloat(vol.value);
-      q('#val-vol').textContent = `${Math.round(this.settings.volume * 100)}%`;
-      this.cb.onSettingsChange({ ...this.settings });
+      this.draftSettings.volume = parseFloat(vol.value);
+      this.syncSettingsForm();
+      this.cb.onSettingsPreview?.({ ...this.draftSettings });
     };
-    sh.onchange = () => {
-      this.settings.shadows = sh.checked;
-      this.cb.onSettingsChange({ ...this.settings });
+    sens.oninput = () => {
+      this.draftSettings.sensitivity = parseFloat(sens.value);
+      this.syncSettingsForm();
     };
+    fov.oninput = () => {
+      this.draftSettings.fov = parseInt(fov.value, 10);
+      this.syncSettingsForm();
+    };
+    shake.oninput = () => {
+      this.draftSettings.cameraShake = parseInt(shake.value, 10);
+      this.syncSettingsForm();
+    };
+
+    q('#btn-settings-apply').onclick = () => {
+      this.settings = { ...this.draftSettings };
+      this.cb.onSettingsChange({ ...this.settings });
+      this.setMode(this.subBack);
+    };
+    q('#btn-settings-reset').onclick = () => {
+      this.draftSettings = { ...DEFAULT_SETTINGS, bestTime: this.settings.bestTime };
+      this.syncSettingsForm();
+      this.cb.onSettingsPreview?.({ ...this.draftSettings });
+    };
+    q('#btn-settings-cancel').onclick = () => {
+      this.draftSettings = { ...this.settings };
+      this.cb.onSettingsPreview?.({ ...this.settings });
+      this.setMode(this.subBack);
+    };
+
+    this.syncSettingsForm();
+  }
+
+  openSettings(tab: 'video' | 'audio' | 'controls' = 'video'): void {
+    this.draftSettings = { ...this.settings };
+    this.syncSettingsForm();
+    const tabBtns = Array.from(this.root.querySelectorAll<HTMLElement>('.settings-tab'));
+    tabBtns.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    ['video', 'audio', 'controls'].forEach((id) => this.root.querySelector(`#pane-${id}`)?.classList.toggle('active', id === tab));
+    this.hideAllOverlays();
+    this.settingsEl.classList.add('active');
+  }
+
+  syncCommittedSettings(s: Settings): void {
+    this.settings = { ...s };
+    this.draftSettings = { ...s };
+    this.syncSettingsForm();
   }
 
   private hideAllOverlays(): void {
@@ -520,15 +771,43 @@ export class HUD {
     tris: number,
     renderRes: string,
     gpuName: string,
-    profile: string,
+    profileLabel: string,
+    lastEvent: { name: string; peakMs: number } | null,
+    recent5sMs?: number[],
   ): void {
     if (!this.perfVisible) return;
-    const shortGpu = gpuName.length > 54 ? `${gpuName.slice(0, 54)}…` : gpuName;
-    this.perfEl.textContent =
+    const shortGpu = gpuName.length > 42 ? `${gpuName.slice(0, 42)}…` : gpuName;
+    const evLine = lastEvent ? `\nSon: ${lastEvent.name} (${lastEvent.peakMs.toFixed(1)} ms)` : '';
+    this.perfTextEl.textContent =
       `FPS: ${fps.toFixed(0)} (${frameMs.toFixed(1)} ms) | 10sn Max: ${worst10sMs.toFixed(1)} ms\n` +
-      `Çözünürlük: ${renderRes} (DPR ${window.devicePixelRatio.toFixed(2)}) | Profil: ${profile}\n` +
+      `Çözünürlük: ${renderRes} | Profil: ${profileLabel}\n` +
       `GPU: ${shortGpu}\n` +
-      `Draw: ${calls} | Tri: ${tris}`;
+      `Draw: ${calls} | Tri: ${tris}${evLine}`;
+
+    if (this.perfCtx && recent5sMs && recent5sMs.length > 1) {
+      const ctx = this.perfCtx;
+      const cw = this.perfCanvas.width;
+      const ch = this.perfCanvas.height;
+      ctx.clearRect(0, 0, cw, ch);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(0, 0, cw, ch);
+      // 16.7ms (60 FPS) ve 33.3ms (30 FPS) referans çizgileri
+      const y60 = ch - (16.7 / 50) * ch;
+      const y30 = ch - (33.3 / 50) * ch;
+      ctx.strokeStyle = 'rgba(91,232,150,0.28)';
+      ctx.beginPath(); ctx.moveTo(0, y60); ctx.lineTo(cw, y60); ctx.stroke();
+      ctx.strokeStyle = 'rgba(240,168,56,0.28)';
+      ctx.beginPath(); ctx.moveTo(0, y30); ctx.lineTo(cw, y30); ctx.stroke();
+
+      const n = Math.min(recent5sMs.length, cw);
+      const start = recent5sMs.length - n;
+      for (let i = 0; i < n; i++) {
+        const ms = recent5sMs[start + i];
+        const h = Math.min(ch, (ms / 50) * ch);
+        ctx.fillStyle = ms > 50 ? '#e23e34' : ms > 20 ? '#f0a838' : '#5be896';
+        ctx.fillRect(cw - n + i, ch - h, 1, h);
+      }
+    }
   }
 
   update(dt: number, s: HudState, time: number): void {

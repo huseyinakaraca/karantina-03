@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Materials } from '../assets/Materials';
 
 let cachedScene: THREE.Group | null = null;
 let loadPromise: Promise<boolean> | null = null;
+let mergedDrawReduction = 0;
 
 export interface ShotgunGlbInstance {
   root: THREE.Group;
@@ -14,9 +16,96 @@ export interface ShotgunGlbInstance {
   shellMesh: THREE.Object3D | null;
 }
 
+/** Hareketli/iskeletli alt hiyerarşilere dokunmadan S7_Receiver altındaki statik mesh'leri malzeme bazında birleştirir. */
+function mergeStaticReceiverMeshes(scene: THREE.Group): number {
+  const receiver = scene.getObjectByName('S7_Receiver');
+  if (!receiver) return 0;
+
+  const protectedRoots = new Set<THREE.Object3D>();
+  for (const name of ['S7_Pump', 'S7_ReloadShell', 'S7_HandRig_L', 'S7_HandRig_R']) {
+    const o = scene.getObjectByName(name);
+    if (o) protectedRoots.add(o);
+  }
+  const isProtected = (obj: THREE.Object3D): boolean => {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (protectedRoots.has(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  scene.updateMatrixWorld(true);
+  const invRecWorld = receiver.matrixWorld.clone().invert();
+  const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; sources: THREE.Mesh[] }>();
+  const candidates: THREE.Mesh[] = [];
+
+  receiver.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || (m as THREE.SkinnedMesh).isSkinnedMesh) return;
+    if (isProtected(m)) return;
+    if (Array.isArray(m.material) || !m.geometry) return;
+    candidates.push(m);
+  });
+
+  if (candidates.length < 4) return 0;
+
+  for (const m of candidates) {
+    const srcGeo = m.geometry;
+    if (!srcGeo.attributes.position) continue;
+    const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+    // Öznitelikleri standartlaştır (position, normal, uv) — uyumsuz geometriler birleştirilmez
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.uv) {
+      const count = g.attributes.position.count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+    }
+    const relMat = new THREE.Matrix4().multiplyMatrices(invRecWorld, m.matrixWorld);
+    g.applyMatrix4(relMat);
+    const mat = m.material as THREE.Material;
+    let bucket = buckets.get(mat);
+    if (!bucket) {
+      bucket = { geos: [], sources: [] };
+      buckets.set(mat, bucket);
+    }
+    bucket.geos.push(g);
+    bucket.sources.push(m);
+  }
+
+  let saved = 0;
+  for (const [mat, { geos, sources }] of buckets) {
+    if (geos.length < 2) {
+      geos.forEach((g) => g.dispose());
+      continue;
+    }
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    if (!merged) continue;
+    const mergedMesh = new THREE.Mesh(merged, mat);
+    mergedMesh.name = `S7_ReceiverMerged_${mat.name || 'mat'}`;
+    mergedMesh.frustumCulled = false;
+    receiver.add(mergedMesh);
+    for (const s of sources) {
+      if (s === receiver) {
+        // S7_Receiver kendi geometrisini taşıyorsa yalnızca çizimini kapat, çocuklarını koru
+        s.geometry.dispose();
+        s.geometry = new THREE.BufferGeometry();
+      } else {
+        s.parent?.remove(s);
+        s.geometry.dispose();
+      }
+    }
+    saved += sources.length - 1;
+  }
+  return saved;
+}
+
 /**
  * Blender'dan üretilen S7 pompalı + eldivenli eller GLB'sini tek seferde yükler ve önbelleğe alır.
- * Silah değişimi, yeniden başlatma veya kayıt yüklemede tekrar indirme yapmaz.
+ * Statik gövde parçaları aynı malzemeyle birleştirilir; hareketli parçalar ve iskelet korunur.
  */
 export function preloadShotgunGlb(url = './models/fps/s7-shotgun.glb'): Promise<boolean> {
   if (cachedScene) return Promise.resolve(true);
@@ -27,12 +116,16 @@ export function preloadShotgunGlb(url = './models/fps/s7-shotgun.glb'): Promise<
     loader.load(
       url,
       (gltf) => {
+        try {
+          mergedDrawReduction = mergeStaticReceiverMeshes(gltf.scene);
+        } catch {
+          mergedDrawReduction = 0;
+        }
         cachedScene = gltf.scene;
         resolve(true);
       },
       undefined,
       () => {
-        // Yüklenemezse mevcut prosedürel pompalı güvenli yedek olarak çalışır
         resolve(false);
       },
     );
@@ -42,6 +135,10 @@ export function preloadShotgunGlb(url = './models/fps/s7-shotgun.glb'): Promise<
 
 export function isShotgunGlbLoaded(): boolean {
   return cachedScene !== null;
+}
+
+export function getShotgunMergedReduction(): number {
+  return mergedDrawReduction;
 }
 
 /**
@@ -65,10 +162,8 @@ export function cloneShotgunGlb(mats: Materials): ShotgunGlbInstance | null {
       if (!std || !std.isMeshStandardMaterial) continue;
       if (envMap) {
         std.envMap = envMap;
-        // Metal parçalarda kontrollü yansıma, kumaş/kauçukta mat ve doğal tepki
         std.envMapIntensity = std.metalness > 0.35 ? 0.95 : 0.22;
       }
-      // Yakın mesafe fener ışığında kauçuk/kumaşın beyazlaşmasını önle (koyu mat tonu koru)
       if (std.name === 'Mat_S7_Rubber') {
         std.color.setHex(0x060708);
         std.roughness = 0.90;
@@ -84,7 +179,6 @@ export function cloneShotgunGlb(mats: Materials): ShotgunGlbInstance | null {
       } else if (std.name === 'Mat_S7_Polymer') {
         std.color.multiplyScalar(0.32);
       }
-      // Turkuaz terminal veya karanlık depoda renk patlamasını/tam siyahı önle
       if (std.metalness > 0.35 && std.roughness < 0.25) {
         std.roughness = 0.32;
       }

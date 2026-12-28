@@ -14,6 +14,12 @@ export interface ShotgunGlbInstance {
   leftHand: THREE.Object3D | null;
   rightHand: THREE.Object3D | null;
   shellMesh: THREE.Object3D | null;
+  skeletons: THREE.Skeleton[];
+}
+
+/** Klonlanan pompalı GLB örneğinin paylaşımlı iskelet dokularını temizler (önbellek şablonuna dokunmaz). */
+export function disposeShotgunGlbInstance(skeletons: THREE.Skeleton[]): void {
+  for (const s of skeletons) s.dispose();
 }
 
 /** Hareketli/iskeletli alt hiyerarşilere dokunmadan S7_Receiver altındaki statik mesh'leri malzeme bazında birleştirir. */
@@ -150,6 +156,27 @@ export function cloneShotgunGlb(mats: Materials): ShotgunGlbInstance | null {
   const cloned = SkeletonUtils.clone(cachedScene) as THREE.Group;
   const envMap = mats.gunSteel.envMap ?? null;
 
+  // Her el armatüründeki 37 SkinnedMesh aynı kemik dizisini paylaşır: 74 ayrı Skeleton/boneTexture yerine 2 paylaşımlı Skeleton kullan
+  const sharedByRoot = new Map<THREE.Bone, THREE.Skeleton>();
+  const redundantSkeletons = new Set<THREE.Skeleton>();
+  cloned.traverse((obj) => {
+    const sm = obj as THREE.SkinnedMesh;
+    if (!sm.isSkinnedMesh || !sm.skeleton || sm.skeleton.bones.length === 0) return;
+    const rootBone = sm.skeleton.bones[0];
+    let shared = sharedByRoot.get(rootBone);
+    if (!shared) {
+      shared = sm.skeleton;
+      sharedByRoot.set(rootBone, shared);
+    } else if (sm.skeleton !== shared) {
+      redundantSkeletons.add(sm.skeleton);
+      sm.bind(shared, sm.bindMatrix);
+    }
+  });
+  for (const s of redundantSkeletons) s.dispose();
+  const skeletons = Array.from(sharedByRoot.values());
+  cloned.updateMatrixWorld(true);
+  for (const s of skeletons) s.update();
+
   cloned.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -192,5 +219,5 @@ export function cloneShotgunGlb(mats: Materials): ShotgunGlbInstance | null {
   const shellMesh = cloned.getObjectByName('S7_ReloadShell') ?? null;
   if (shellMesh) shellMesh.visible = false;
 
-  return { root: cloned, pump, leftHand, rightHand, shellMesh };
+  return { root: cloned, pump, leftHand, rightHand, shellMesh, skeletons };
 }

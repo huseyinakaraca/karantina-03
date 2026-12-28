@@ -33,6 +33,7 @@ export interface HudState {
 }
 
 export interface HudCallbacks {
+  playtestMode?: boolean;
   onStart(): void;
   onContinue?(): void;
   onStartArena?(): void;
@@ -43,6 +44,7 @@ export interface HudCallbacks {
   onSettingsPreview?(s: Settings): void;
   onDataChoice?(choice: Exclude<DataCenterChoice, null>): void;
   onTerminalClose?(): void;
+  onDownloadReport?(fmt: 'md' | 'json'): void;
 }
 
 export class HUD {
@@ -196,6 +198,7 @@ export class HUD {
             <button class="btn" id="btn-pause-settings">Ayarlar</button>
             <button class="btn" id="btn-pause-controls">Kontroller</button>
             <button class="btn" id="btn-pause-restart">Yeniden Başlat</button>
+            ${this.cb.playtestMode ? '<button class="btn" id="btn-pause-report-md">Test Raporunu İndir (.md)</button><button class="btn" id="btn-pause-report-json">Test Raporunu İndir (.json)</button>' : ''}
             <button class="btn danger" id="btn-pause-menu">Ana Menü</button>
           </div>
         </div>
@@ -362,6 +365,7 @@ export class HUD {
           <div class="btn-col">
             <button class="btn primary" id="btn-dead-continue" style="display:none">Son Kayıttan Devam Et</button>
             <button class="btn" id="btn-dead-restart">Baştan Başlat</button>
+            ${this.cb.playtestMode ? '<button class="btn" id="btn-dead-report-md">Test Raporunu İndir (.md)</button><button class="btn" id="btn-dead-report-json">Test Raporunu İndir (.json)</button>' : ''}
             <button class="btn" id="btn-dead-menu">Ana Menü</button>
           </div>
         </div>
@@ -395,6 +399,7 @@ export class HUD {
           <div class="stats-box" id="victory-stats"></div>
           <div class="btn-col">
             <button class="btn primary" id="btn-vic-restart">Tekrar Oyna</button>
+            ${this.cb.playtestMode ? '<button class="btn" id="btn-vic-report-md">Test Raporunu İndir (.md)</button><button class="btn" id="btn-vic-report-json">Test Raporunu İndir (.json)</button>' : ''}
             <button class="btn" id="btn-vic-menu">Ana Menü</button>
           </div>
         </div>
@@ -463,6 +468,16 @@ export class HUD {
     q('#btn-dead-menu').onclick = () => this.cb.onMenu();
     q('#btn-vic-restart').onclick = () => this.cb.onRestart();
     q('#btn-vic-menu').onclick = () => this.cb.onMenu();
+    if (this.cb.playtestMode) {
+      for (const id of ['#btn-pause-report-md', '#btn-dead-report-md', '#btn-vic-report-md']) {
+        const el = this.root.querySelector<HTMLElement>(id);
+        if (el) el.onclick = () => this.cb.onDownloadReport?.('md');
+      }
+      for (const id of ['#btn-pause-report-json', '#btn-dead-report-json', '#btn-vic-report-json']) {
+        const el = this.root.querySelector<HTMLElement>(id);
+        if (el) el.onclick = () => this.cb.onDownloadReport?.('json');
+      }
+    }
 
     q('#btn-menu-settings').onclick = () => { this.subBack = 'menu'; this.openSettings('video'); };
     q('#btn-pause-settings').onclick = () => { this.subBack = 'paused'; this.openSettings('video'); };

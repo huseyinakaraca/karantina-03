@@ -12,8 +12,9 @@ import { TestArena } from '../world/TestArena';
 import { LookdevEvac } from '../world/LookdevEvac';
 import { HUD, ScreenMode } from '../ui/HUD';
 import {
-  applyGraphicsPreset, CheckpointId, CheckpointSave, FpsLimit, GraphicsProfile, loadCheckpoint, loadSettings, saveCheckpoint, saveSettings, Settings,
+  applyGraphicsPreset, CHECKPOINT_KEY, CheckpointId, CheckpointSave, FpsLimit, GraphicsProfile, loadCheckpoint, PLAYTEST_CHECKPOINT_KEY, loadSettings, saveCheckpoint, saveSettings, Settings,
 } from '../save/Save';
+import { isPlaytestSearch, PlaytestTracker } from '../save/Playtest';
 import { Infected, WorldCtx } from '../enemies/Infected';
 import { isInfectedGlbLoaded, preloadInfectedModel, setLegacyDoctorMode } from '../enemies/InfectedModelLoader';
 import {
@@ -39,6 +40,8 @@ export class Game {
   private level!: ActiveWorld;
   private isArena = false;
   private isLookdev = false;
+  private isPlaytest = false;
+  private playtest = new PlaytestTracker();
   private ready = false;
   private loadTimings = { texturesMs: 0, sceneMs: 0, glbMs: 0, shaderCompileMs: 0, totalMs: 0 };
   private player!: Player;
@@ -60,6 +63,9 @@ export class Game {
   private fpsFrames = 0;
   private fps = 60;
   private frameMs = 16.6;
+  private lastRenderCpuMs = 0;
+  private lastSimCpuMs = 0;
+  private lastOnUseMs = 0;
   private recentFrameSamples: { t: number; ms: number }[] = [];
   private recent5sMs: number[] = [];
   private worst10sMs = 16.6;
@@ -125,7 +131,11 @@ export class Game {
       }
     };
 
+    const qs = new URLSearchParams(window.location.search);
+    this.isPlaytest = isPlaytestSearch(window.location.search);
+
     this.hud = new HUD(uiRoot, this.settings, {
+      playtestMode: this.isPlaytest,
       onStart: () => this.startGame(false),
       onContinue: () => this.continueFromCheckpoint(),
       onStartArena: () => this.startGame(true),
@@ -139,10 +149,14 @@ export class Game {
       },
       onDataChoice: (choice) => this.handleDataCenterChoice(choice),
       onTerminalClose: () => this.closeDataCenterTerminal(),
+      onDownloadReport: (fmt) => {
+        if (this.playtest.downloadReport(fmt)) {
+          this.hud.toast(`Test raporu indirildi (.${fmt})`, 2.4);
+        }
+      },
     });
     this.syncCheckpointButtons();
 
-    const qs = new URLSearchParams(window.location.search);
     const arenaParam = qs.get('arena');
     const startLookdev = qs.get('lookdev') === '1';
     const startArena = !startLookdev && import.meta.env.DEV && (arenaParam === '1' || arenaParam === 'doctor');
@@ -255,6 +269,7 @@ export class Game {
           this.hud.toast('Sağlığın zaten tam.', 1.8);
           return false;
         }
+        if (this.isPlaytest) this.playtest.recordMedkit();
         this.audio.pickup();
         this.hud.toast(`+${amount} sağlık yenilendi`, 2.0);
         return true;
@@ -264,6 +279,7 @@ export class Game {
           this.hud.toast('Zırhın zaten tam.', 1.8);
           return false;
         }
+        if (this.isPlaytest) this.playtest.recordArmor();
         this.audio.pickup();
         this.hud.toast(`+${amount} zırh kuşanıldı`, 2.0);
         return true;
@@ -274,6 +290,7 @@ export class Game {
         if (idx >= 0) {
           this.weapons.select(idx);
           const name = this.weapons.weapons[idx].spec.name;
+          if (this.isPlaytest) this.playtest.recordWeaponFound(name);
           this.hud.toast(`Yeni silah bulundu: ${name} (${idx + 1})`, 3.2);
         }
       },
@@ -302,6 +319,7 @@ export class Game {
         this.hud.toast('Güvenlik noktasına dönen bakım kestirmesi açıldı.', 3.2);
       },
       onEvacDoorOpened: (route) => {
+        if (this.isPlaytest) this.playtest.recordEvacRoute(route);
         if (route === 'loud') {
           this.audio.alarm({ x: 0, y: 3.0, z: -48.0 });
           this.objective = 'Yükleme kapısından yağmurlu tahliye rampasına çık!';
@@ -325,6 +343,7 @@ export class Game {
       onCampaignChanged: () => {
         if (this.level instanceof Level) {
           this.objective = getShortObjective(this.level.campaign);
+          if (this.isPlaytest) this.playtest.setChapter(getCurrentChapter(this.level.campaign));
         }
       },
     };
@@ -382,7 +401,16 @@ export class Game {
     this.camera.add(this.weaponView.root, this.flashlight, this.flashTarget);
     this.level.scene.add(this.camera);
     this.applyDisplaySettings(this.settings);
-    if (compileSync) void this.precompileShadersAsync();
+    if (compileSync) {
+      if (!this.ready) {
+        void this.precompileShadersAsync();
+      } else if (typeof this.renderer.initTexture === 'function') {
+        const uniqTex = new Set<THREE.Texture>();
+        if (this.weaponView) for (const t of this.weaponView.getWarmupTextures()) uniqTex.add(t);
+        if (this.level instanceof Level) for (const t of this.level.getWarmupTextures()) uniqTex.add(t);
+        for (const t of uniqTex) this.renderer.initTexture(t);
+      }
+    }
 
     this.elapsed = 0;
     this.kills = 0;
@@ -432,6 +460,7 @@ export class Game {
 
   private applySettings(s: Settings): void {
     this.settings = { ...s };
+    if (this.isPlaytest) this.playtest.setGraphicsProfile(s.graphics);
     if (!s.autoResolution) this.dynamicScaleOffset = 0;
     this.nextFrameDueMs = 0;
     saveSettings(this.settings);
@@ -457,8 +486,12 @@ export class Game {
     this.renderer.setSize(w, h);
   }
 
+  private checkpointKey(): string {
+    return this.isPlaytest ? PLAYTEST_CHECKPOINT_KEY : CHECKPOINT_KEY;
+  }
+
   private syncCheckpointButtons(): void {
-    const cp = loadCheckpoint();
+    const cp = loadCheckpoint(undefined, this.checkpointKey());
     const label =
       cp?.checkpointId === 'pre_evac'
         ? 'Tahliye Öncesi'
@@ -507,7 +540,8 @@ export class Game {
         state: inf.state,
       })),
     };
-    saveCheckpoint(cp);
+    saveCheckpoint(cp, undefined, this.checkpointKey());
+    if (this.isPlaytest) this.playtest.persist(true);
     this.syncCheckpointButtons();
     this.hud.toast(
       checkpointId === 'warehouse_entry' ? 'Otomatik Kayıt: Depo Girişi' : 'Otomatik Kayıt: Araştırma Kanadı Çıkışı',
@@ -516,7 +550,7 @@ export class Game {
   }
 
   continueFromCheckpoint(fromUserClick = true): boolean {
-    const cp = loadCheckpoint();
+    const cp = loadCheckpoint(undefined, this.checkpointKey());
     if (!cp) return false;
     // Doğrudan tıklama olayı içinde, hiçbir yükleme/await olmadan önce Pointer Lock iste
     if (fromUserClick) this.input.lock();
@@ -566,6 +600,10 @@ export class Game {
     this.elapsed = cp.elapsed;
     this.kills = cp.kills;
     this.objective = cp.objective;
+    if (this.isPlaytest) {
+      const ch = this.level instanceof Level ? getCurrentChapter(this.level.campaign) : 1;
+      this.playtest.resumeOrLoadSession(this.settings.graphics, ch);
+    }
 
     this.input.clearAll();
     this.mode = 'playing';
@@ -595,13 +633,45 @@ export class Game {
     if (typeof this.renderer.initTexture === 'function') {
       for (const t of uniqTex) this.renderer.initTexture(t);
     }
+    const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+    const prevScissorTest = this.renderer.getScissorTest();
+    const prevViewport = new THREE.Vector4();
+    this.renderer.getViewport(prevViewport);
     try {
-      if (typeof this.renderer.compileAsync === 'function') {
-        await this.renderer.compileAsync(this.level.scene, this.camera);
+      if (!document.hidden && typeof this.renderer.compileAsync === 'function') {
+        await Promise.race([
+          this.renderer.compileAsync(this.level.scene, this.camera),
+          new Promise<void>((res) => setTimeout(() => {
+            this.renderer.compile(this.level.scene, this.camera);
+            res();
+          }, 8000)),
+        ]);
       } else {
         this.renderer.compile(this.level.scene, this.camera);
       }
+      // Ana ekran framebuffer'ına (aynı ACESFilmic+sRGB shader anahtarı!) 32x32 kırpılmış tek ısınma karesi çiz
+      // Yükleme ekranı (#scr-loading) canvas'ı kapattığı için kullanıcıya görünmez; gölge haritası çizilmez
+      const hiddenWorld: THREE.Object3D[] = [];
+      for (const ch of this.level.scene.children) {
+        if (ch !== this.camera && !(ch as THREE.Light).isLight && !(ch as THREE.Sprite).isSprite && ch.visible) {
+          ch.visible = false;
+          hiddenWorld.push(ch);
+        }
+      }
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.setRenderTarget(null);
+      this.renderer.setScissorTest(true);
+      this.renderer.setScissor(0, 0, 32, 32);
+      this.renderer.setViewport(0, 0, 32, 32);
+      try {
+        this.renderer.render(this.level.scene, this.camera);
+      } finally {
+        for (const ch of hiddenWorld) ch.visible = true;
+      }
     } finally {
+      this.renderer.setScissorTest(prevScissorTest);
+      this.renderer.setViewport(prevViewport);
+      this.renderer.shadowMap.autoUpdate = prevShadowAuto;
       if (this.level instanceof Level) this.level.setWarmupState(false);
       if (this.weaponView) {
         this.weaponView.setAllVisibleForPrecompile(false);
@@ -621,6 +691,9 @@ export class Game {
     if (arena !== this.isArena || this.elapsed > 0 || !this.level) {
       this.buildWorld(arena);
     }
+    if (this.isPlaytest && !arena) {
+      this.playtest.startNewSession(this.settings.graphics);
+    }
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
@@ -639,6 +712,7 @@ export class Game {
   }
 
   pauseGame(lockFailed = false): void {
+    if (this.isPlaytest) this.playtest.persist(true);
     this.input.clearAll();
     this.mode = 'paused';
     this.lockWanted = false;
@@ -661,6 +735,7 @@ export class Game {
   private handleDataCenterChoice(choice: Exclude<DataCenterChoice, null>): void {
     if (!(this.level instanceof Level)) return;
     this.level.applyDataCenterDecision(choice);
+    if (this.isPlaytest) this.playtest.recordDataChoice(choice);
     if (choice === 'broadcast') {
       this.audio.alarm({ x: -19.2, y: 2.5, z: -28.0 });
     } else {
@@ -687,6 +762,9 @@ export class Game {
     this.audio.startAmbient();
     this.audio.resume();
     this.buildWorld(this.isArena);
+    if (this.isPlaytest && !this.isArena) {
+      this.playtest.startNewSession(this.settings.graphics);
+    }
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
@@ -706,6 +784,7 @@ export class Game {
   }
 
   private fireShot(): void {
+    if (this.isPlaytest) this.playtest.recordAmmoSpent(1);
     const weapon = this.weapons.active;
     const spec = weapon.spec;
     // İsabet yönü kamera geri tepmesiyle birebir eşleşir
@@ -802,8 +881,10 @@ export class Game {
       damagePlayer: (amt, from) => {
         if (this.mode !== 'playing') return;
         this.player.damage(amt, from);
+        if (this.isPlaytest) this.playtest.recordDamage(amt);
         this.audio.hurt();
         if (!this.player.alive) {
+          if (this.isPlaytest) this.playtest.recordDeath();
           this.mode = 'dead';
           this.lockWanted = false;
           this.input.clearAll();
@@ -892,7 +973,9 @@ export class Game {
       if (near) {
         this.beginInteractionSpike(near.id);
         near.used = true;
+        const tUse = performance.now();
         near.onUse();
+        this.lastOnUseMs = performance.now() - tUse;
       } else if (this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6) {
         this.audio.denied();
         this.hud.toast('Kapı kilitli! Önce jeneratörü çalıştır.', 2.6);
@@ -956,6 +1039,7 @@ export class Game {
     this.audio.tick(dt, { x: this.player.x, y: this.player.eyeY, z: this.player.z }, this.player.hp / this.player.maxHp);
 
     if (this.player.alive && this.level.inExitZone(this.player.x, this.player.z)) {
+      if (this.isPlaytest) this.playtest.recordVictory();
       this.mode = 'victory';
       this.lockWanted = false;
       this.input.clearAll();
@@ -997,7 +1081,19 @@ export class Game {
     this.time += dt;
 
     const rawMs = rawDt * 1000;
-    if (rawMs > 0 && rawMs < 2000) {
+    const isActivePlaying = !document.hidden && this.mode === 'playing';
+    if (this.isPlaytest) {
+      this.playtest.tick(rawDt, this.mode, document.hidden);
+      if (isActivePlaying && rawMs > 100 && rawMs < 2000) {
+        this.playtest.recordHitch(
+          rawMs,
+          this.activeSpikeName || this.lastInteractionEvent?.name || 'oynanis',
+          this.settings.graphics,
+        );
+      }
+      this.playtest.persist(false);
+    }
+    if (isActivePlaying && rawMs > 0 && rawMs < 2000) {
       this.recentFrameSamples.push({ t: this.time, ms: rawMs });
       const cutoff = this.time - 10;
       while (this.recentFrameSamples.length > 0 && this.recentFrameSamples[0].t < cutoff) {
@@ -1076,6 +1172,10 @@ export class Game {
     }
 
     if (this.input.hit('F3')) this.hud.togglePerf();
+    if (this.input.hit('F4') && this.isPlaytest && this.mode === 'playing') {
+      const mk = this.playtest.addIssueMarker(this.objective);
+      if (mk) this.hud.toast(`Sorun işareti kaydedildi (Bölüm ${mk.chapter})`, 2.2);
+    }
     if (this.input.hit('Escape')) {
       if (this.mode === 'playing') this.pauseGame();
       else if (this.mode === 'paused') this.resumeGame();
@@ -1105,13 +1205,17 @@ export class Game {
       this.recoil.onPlayerLook(lookDelta.dYaw, lookDelta.dPitch);
 
       this.acc = Math.min(0.15, this.acc + dt);
+      const tSim = performance.now();
       while (this.acc >= FIXED_DT && this.mode === 'playing') {
         this.stepFixed(FIXED_DT);
         this.acc -= FIXED_DT;
       }
+      this.lastSimCpuMs = performance.now() - tSim;
       if (this.mode !== 'playing') {
         this.acc = 0;
+        const tRen = performance.now();
         this.renderer.render(this.level.scene, this.camera);
+        this.lastRenderCpuMs = performance.now() - tRen;
         this.input.endFrame();
         return;
       }
@@ -1162,7 +1266,9 @@ export class Game {
       }, this.time);
     }
 
+    const tRen = performance.now();
     this.renderer.render(this.level.scene, this.camera);
+    this.lastRenderCpuMs = performance.now() - tRen;
     this.input.endFrame();
   }
 
@@ -1187,11 +1293,15 @@ export class Game {
           arena: this.isArena,
           fps: Number(this.fps.toFixed(1)),
           frameMs: Number(this.frameMs.toFixed(2)),
+          lastRenderCpuMs: Number(this.lastRenderCpuMs.toFixed(2)),
+          lastSimCpuMs: Number(this.lastSimCpuMs.toFixed(2)),
+          lastOnUseMs: Number(this.lastOnUseMs.toFixed(2)),
           drawCalls: this.renderer.info.render.calls,
           triangles: this.renderer.info.render.triangles,
           memory: {
             geometries: this.renderer.info.memory.geometries,
             textures: this.renderer.info.memory.textures,
+            programs: this.renderer.info.programs?.length ?? 0,
           },
           lastInteractionEvent: this.lastInteractionEvent,
           settings: { ...this.settings },
@@ -1220,8 +1330,10 @@ export class Game {
           evacRoute: this.level instanceof Level ? this.level.evacRoute : null,
           chapter: this.level instanceof Level ? getCurrentChapter(this.level.campaign) : 0,
           campaign: this.level instanceof Level ? { ...this.level.campaign } : null,
-          hasCheckpoint: Boolean(loadCheckpoint()),
-          checkpointId: loadCheckpoint()?.checkpointId ?? null,
+          hasCheckpoint: Boolean(loadCheckpoint(undefined, this.checkpointKey())),
+          checkpointId: loadCheckpoint(undefined, this.checkpointKey())?.checkpointId ?? null,
+          playtestMode: this.isPlaytest,
+          playtestSession: this.isPlaytest ? this.playtest.activeSession : null,
           ammo: { mag: w.mag, reserve: w.reserve, reloading: w.reloading },
           weapons: this.weapons.weapons.map((wp) => ({
             id: wp.spec.id,
@@ -1315,6 +1427,8 @@ export class Game {
         heat: Number(this.recoil.heat.toFixed(3)),
       }),
       reloadWeapon: () => this.weapons.tryReload(),
+      getPlaytestReport: (fmt: 'md' | 'json' = 'md') =>
+        fmt === 'md' ? this.playtest.buildMarkdownReport() : this.playtest.buildJsonReport(),
       chooseDataCenter: (choice: 'broadcast' | 'shutdown') => {
         if (!import.meta.env.DEV) return false;
         this.handleDataCenterChoice(choice);

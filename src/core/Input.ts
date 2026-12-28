@@ -15,7 +15,7 @@ export class Input {
   constructor(private el: HTMLElement) {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
-      if (['Space', 'ControlLeft', 'Tab', 'F3'].includes(e.code)) e.preventDefault();
+      if (['Space', 'ControlLeft', 'Tab', 'F3', 'F4'].includes(e.code)) e.preventDefault();
       this.keys.add(e.code); this.pressed.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));

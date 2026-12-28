@@ -38,7 +38,26 @@ Bu belge, `perf/graphics-pass` dalında yapılan donma (hitch) giderme, sahne ma
 
 ## 3. Uygulanan Optimizasyonlar ve Kalan Darboğazlar
 - **Uygulananlar:** 12 gereksiz global `PointLight` kaldırıldı (`Door.lampLight`, `termGlow`, `panelGlow`, `boomboxLight` → sanal havuz); oda bazlı statik geometri birleştirme (`mergeGeometries`) + kapalı kapı arkası bölge/uyuyan enfekte gizleme; Blender S7 pompalı statik alıcı alt-mesh birleştirme (`ShotgunGlbLoader.ts`, `.blend` korundu); 48’li partikül & 28’li kovan havuzu; mipmapsiz önbellekli `ScreenCanvas`; hızlı LCG `AudioEngine.init()`; uzak enfekte iskelet animasyon seyrekleştirmesi; `Level`/`Door`/`Infected`/`WeaponView` `dispose()` temizliği; v2 sürümlü gerçek zamanlı Ayarlar + F3 grafiği.
-- **Kalan Bilinen Darboğazlar (*):**
-  1. **`terminal_E` (`1,38–1,44 sn` tek kare piki):** İlk terminal kullanımında bakım koridorundaki uyuyan enfektenin ilk kez görünür alana girip `NavGrid.findPath` + GLB çizimini tetiklediği pencerede tek seferlik pik hâlâ gözleniyor.
-  2. **`shotgun_pickup_E` (`298–333 ms` tek kare piki):** Depodaki ilk S7 pompalı kuşanma + aynı pencerede depo enfektelerinin yakın çatışma/darbe anında tek seferlik kare piki tamamen sıfırlanmadı.
-  3. **5× Yeniden Başlatmada Kalan Doku Artışı (`+82 tex / tur`):** Geometri artışı `-%93` azaldı (`+21/tur`), ancak `BoomBox`/bazı ekran malzemelerinde kalan doku referansları ileride tam sıfırlanabilir.
+
+## 4. Donma Teşhisi, 10 Yeniden Başlatma Bellek Denetimi ve Yerel Oyuncu Testi (`?playtest=1`)
+Üretim derlemesinde (`vite preview`, `1920×1080` Orta profil, 3 bağımsız deneme + 2 ısınma + 10 yeniden başlatma) yapılan derin teşhis ve düzeltme sonuçları:
+
+### A. `terminal_E` ve `shotgun_pickup_E` Doğrulanmış Nedenler ve Önce/Sonra
+- **`terminal_E` (önce `1.380–1.443 ms` raporlanan pik):**
+  - **Doğrulanmış neden:** Eski ölçüm betiğinde (`bench-graphics-pass.mjs`) pencere odak kaybı / arka plan rAF kısıtlamasının (~1 Hz) `dt < 15000 ms` aralığında tek kare sayılması ve `Game.ts` etkileşim pik izleyicisinin `document.hidden` / `mode !== 'playing'` durumlarını filtrelememesi. Gerçek güvenlik terminali `onUse()` CPU maliyeti `3,3–3,4 ms` (`maxRenderCpuMs: 14–18,8 ms`).
+  - **Sonuç:** RTX 4050 üretim ölçümünde `terminal_E` `24,3–30,2 ms` (`0` >50 ms); Intel UHD iGPU üzerinde (`headless: 'new'`) `maxRenderCpuMs: 14,1–36,9 ms` (`maxRafMs: 84,7–176,1 ms`, ortalama `36–37 FPS`). Tam ekran Veri Merkezi terminali (`mode: 'terminal'`) açıkken dünya durur, arayüz fare/klavyeye yanıt verir ve okuma süresi oynanış donması olarak sayılmaz.
+- **`shotgun_pickup_E` (önce ilk görünür çizimde `298–333 ms` sıcak / `8.392,4 ms` soğuk GPU):**
+  - **Doğrulanmış neden:** `s7-shotgun.glb` içindeki 74 ayrı `SkinnedMesh` (`S7_HandRig_L` 37 + `S7_HandRig_R` 37) her biri ayrı `THREE.Skeleton` (`74` `boneTexture` `DataTexture`) üretiyor ve ilk gerçek `render()` karesine kadar GPU’ya yüklenmiyordu (`geometries: 364 → 450`, `textures: 162 → 238`, `programs: 74 → 84`).
+  - **Düzeltme:** `ShotgunGlbLoader.ts` içinde el başına 1 paylaşımlı `THREE.Skeleton` (`74 → 2` `boneTexture`) birleştirildi ve `Game.ts` `precompileShadersAsync()` içine ana framebuffer (`ACESFilmic+sRGB`) eşleşmeli `32×32` kırpılmış silah ısınma karesi + gizli sekme zaman aşımı koruması eklendi.
+  - **Sonuç:** Pompalı ilk ateş (`42,6–54,6 ms`), ilk doldurma (`24,4–30,7 ms`) ve sonraki silah geçişleri (`30,3–36,5 ms`, `0` >50 ms) tamamen akıcı. *Kalan not:* Otomatik testte depoya ışınlanıp pompalı alındığı pencerede depo enfektelerinin (`heavy`/`fast` GLB + PBR dokuları) ilk kez uyanıp görünür olması Intel UHD iGPU’da `266,7–303,0 ms` (`+13` program, `+23` doku) tek seferlik çizim piki oluşturmaya devam ediyor; gerçek RTX 4050 oynanışında ve yarınki `?playtest=1` oturumunda doğrulanacak.
+
+### B. 10 Yeniden Başlatma Bellek Denetimi (2 Isınma + 10 Ölçülen Tur, Her Turda Pompalı Kuşanılmış)
+| Tur | Önce — Doku / Geometri / Program | Sonra — Doku / Geometri / Program | Sonra JS Heap |
+| --- | --- | --- | --- |
+| **Tur 1** | `175` / `410` / `77` | **`90` / `137` / `48`** | `31,09 MB` |
+| **Tur 5** | `198` / `493` / `77` | **`90` / `137` / `48`** | `14,70 MB` |
+| **Tur 10** | `232` / `603` / `78` | **`90` / `137` / `48`** | `30,37 MB` |
+| **Fark (Tur 1 → 10)** | `+57 doku / +193 geo / +1 prog` | **`+0 doku / +0 geo / +0 prog`** | `-0,72 MB` |
+| **Son 5 Tur (Tur 6 → 10)** | `+28 doku / +89 geo / +1 prog` | **`+0 doku / +0 geo / +0 prog`** | Sabit |
+
+- **Temizlenen kaynaklar:** `ShotgunGlbLoader` 74→2 paylaşımlı iskelet + `disposeShotgunGlbInstance()`, `WeaponView` yedek pompalı atlama + paylaşılmayan materyal/iskelet temizliği, `Level.ts` `dustTex`/`bloodTex`/`sparkTex`/`resTex`/`logScr`/`elevScr`/`dcScr` + 21 takip dışı geometri + `BoomBox` klon materyal temizliği (paylaşılan `Materials` ve önbellekli GLB’lere dokunulmadı). 10. tur sonunda pompalı GLB, 13 enfekte, Fluent terminal ikonları ve sesler eksiksiz çalışıyor.

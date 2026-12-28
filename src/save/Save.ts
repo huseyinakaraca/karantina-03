@@ -187,7 +187,8 @@ export interface CheckpointSave {
   enemies: EnemySaveEntry[];
 }
 
-const CHECKPOINT_KEY = 'sektor7.checkpoint.v1';
+export const CHECKPOINT_KEY = 'sektor7.checkpoint.v1';
+export const PLAYTEST_CHECKPOINT_KEY = 'sektor7.playtest.checkpoint.v1';
 
 export function sanitizeCheckpoint(raw: unknown): CheckpointSave | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -272,17 +273,27 @@ export function sanitizeCheckpoint(raw: unknown): CheckpointSave | null {
   };
 }
 
-export function loadCheckpoint(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): CheckpointSave | null {
+export function loadCheckpoint(
+  storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage,
+  storageKey = CHECKPOINT_KEY,
+): CheckpointSave | null {
   try {
-    const s = storage?.getItem(CHECKPOINT_KEY);
+    const s = storage?.getItem(storageKey);
     return sanitizeCheckpoint(s ? JSON.parse(s) : null);
   } catch { return null; }
 }
 
-export function saveCheckpoint(cp: CheckpointSave, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
-  try { storage?.setItem(CHECKPOINT_KEY, JSON.stringify(cp)); } catch { /* özel mod vb. */ }
+export function saveCheckpoint(
+  cp: CheckpointSave,
+  storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage,
+  storageKey = CHECKPOINT_KEY,
+): void {
+  try { storage?.setItem(storageKey, JSON.stringify(cp)); } catch { /* özel mod vb. */ }
 }
 
-export function clearCheckpoint(storage: Pick<Storage, 'removeItem'> | undefined = globalThis.localStorage): void {
-  try { storage?.removeItem(CHECKPOINT_KEY); } catch { /* özel mod vb. */ }
+export function clearCheckpoint(
+  storage: Pick<Storage, 'removeItem'> | undefined = globalThis.localStorage,
+  storageKey = CHECKPOINT_KEY,
+): void {
+  try { storage?.removeItem(storageKey); } catch { /* özel mod vb. */ }
 }

@@ -1,5 +1,5 @@
 import { operatorHand, serviceSlide } from './Operator';
-import { cloneShotgunGlb } from './ShotgunGlbLoader';
+import { cloneShotgunGlb, disposeShotgunGlbInstance, isShotgunGlbLoaded } from './ShotgunGlbLoader';
 import * as THREE from 'three';
 import type { Materials } from '../assets/Materials';
 import { muzzleFlashTexture } from '../assets/ProceduralTextures';
@@ -75,6 +75,8 @@ export class WeaponView {
   private adsAlpha = 0;
   private sprintAlpha = 0;
   private shotgunGlbActive = false;
+  private shotgunSkeletons: THREE.Skeleton[] = [];
+  private sharedMats: Set<THREE.Material>;
   private shotgunLeftPos = new THREE.Vector3();
   private shotgunLeftInit = false;
 
@@ -89,6 +91,10 @@ export class WeaponView {
   private effectScale = 0.7;
 
   constructor(private mats: Materials, private worldScene: THREE.Scene) {
+    this.sharedMats = new Set<THREE.Material>();
+    for (const v of Object.values(mats)) {
+      if (v && (v as THREE.Material).isMaterial) this.sharedMats.add(v as THREE.Material);
+    }
     this.shellMat = new THREE.MeshStandardMaterial({ color: 0xb2221a, roughness: 0.42, metalness: 0.08 });
 
     // Kısa menzilli 1. şahıs silah/eldiven ışık seti (≤0.95m: deponun genel parlaklığını değiştirmez)
@@ -101,7 +107,7 @@ export class WeaponView {
     this.root.add(keyLight, rimLight, underFill);
 
     this.rigs.set('pistol', this.buildPistol());
-    this.rigs.set('shotgun', this.buildShotgun());
+    this.rigs.set('shotgun', isShotgunGlbLoaded() ? this.buildShotgunPlaceholder() : this.buildShotgun());
     this.rigs.set('smg', this.buildSmg());
     this.rigs.set('rifle', this.buildRifle());
     this.attachShotgunGlb();
@@ -737,6 +743,25 @@ export class WeaponView {
     };
   }
 
+  /** GLB zaten önbellekteyse yedek pompalı geometrilerini hiç oluşturmadan hafif yer tutucu döndürür. */
+  private buildShotgunPlaceholder(): RigHandle {
+    const group = new THREE.Group();
+    const dummyL = new THREE.Object3D();
+    const dummyR = new THREE.Object3D();
+    return {
+      group,
+      muzzleLocal: new THREE.Vector3(0, 0.034, -0.68),
+      ejectLocal: new THREE.Vector3(0.035, 0.024, -0.025),
+      basePos: new THREE.Vector3(0.18, -0.165, -0.32),
+      adsPos: new THREE.Vector3(0, -0.068, -0.24),
+      flashScale: 1.45,
+      leftHand: dummyL,
+      leftRest: new THREE.Vector3(),
+      leftRestRot: new THREE.Euler(),
+      rightHand: dummyR,
+    };
+  }
+
   /** Blender'dan üretilen S7 pompalı + eldivenli eller GLB'sini güvenli biçimde bağlar. */
   attachShotgunGlb(): boolean {
     if (this.shotgunGlbActive) return true;
@@ -745,12 +770,22 @@ export class WeaponView {
     const glb = cloneShotgunGlb(this.mats);
     if (!glb || !glb.pump || !glb.leftHand || !glb.rightHand) return false;
 
-    // Yedek prosedürel çocukları temizle (namlu parlaması/ışığı korunur)
+    // Yedek prosedürel çocukların geometrilerini ve paylaşılmayan materyallerini temizle (namlu parlaması/ışığı korunur)
     for (const ch of [...r.group.children]) {
       if (ch === this.flashGroup || ch === this.flashLight) continue;
+      ch.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        if (m.geometry && m.geometry !== this.shellGeo && m.geometry !== this.brassGeo) m.geometry.dispose();
+        const ml = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of ml) {
+          if (mat && !this.sharedMats.has(mat) && mat !== this.shellMat && mat !== this.flashMat) mat.dispose();
+        }
+      });
       r.group.remove(ch);
     }
     r.group.add(glb.root);
+    this.shotgunSkeletons = glb.skeletons;
     r.pump = glb.pump;
     r.pumpRestZ = glb.pump.position.z;
     r.shellMesh = glb.shellMesh ?? undefined;
@@ -832,12 +867,19 @@ export class WeaponView {
       const m = o as THREE.Mesh;
       if (m.isMesh && m.geometry) m.geometry.dispose();
     });
-    // Prosedürel silahların (tabanca, SMG, tüfek) kendi geometrilerini temizle (paylaşılan mats ve GLB önbelleğine dokunma)
+    disposeShotgunGlbInstance(this.shotgunSkeletons);
+    this.shotgunSkeletons = [];
+    // Prosedürel silahların (tabanca, SMG, tüfek) kendi geometrilerini ve paylaşılmayan materyallerini temizle
     for (const [id, r] of this.rigs) {
       if (id === 'shotgun' && this.shotgunGlbActive) continue;
       r.group.traverse((o) => {
         const m = o as THREE.Mesh;
-        if (m.isMesh && m.geometry) m.geometry.dispose();
+        if (!m.isMesh) return;
+        if (m.geometry) m.geometry.dispose();
+        const ml = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of ml) {
+          if (mat && !this.sharedMats.has(mat) && mat !== this.shellMat && mat !== this.flashMat) mat.dispose();
+        }
       });
     }
   }

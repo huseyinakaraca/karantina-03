@@ -150,6 +150,7 @@ export class Level {
   boomboxLit = false;
   boomboxPlayCount = 0;
   private boomboxEmissiveMats: THREE.MeshStandardMaterial[] = [];
+  private boomboxWrapper: THREE.Group | null = null;
   private boomboxLight: THREE.PointLight | null = null;
   private particles: Particle[] = [];
   private particlePool: THREE.Sprite[] = [];
@@ -921,6 +922,7 @@ export class Level {
     });
 
     const resTex = signTexture('ARAŞTIRMA KANADI', 'SEKTÖR-7 LABORATUVAR →', { bg: '#0c1b1d', fg: '#68e8c8', border: '#68e8c8' });
+    this.ownedTexs.push(resTex);
     this.exitSignMat = new THREE.MeshStandardMaterial({
       map: resTex, emissive: 0x38b89a, emissiveMap: resTex, emissiveIntensity: 0.65, roughness: 0.4,
     });
@@ -1030,6 +1032,7 @@ export class Level {
 
     // 1) Karantina Kaydı Terminali (neden başladığını ve tahliye sisteminin hatasını açıklar)
     const logScr = new ScreenCanvas(512, 256);
+    this.ownedTexs.push(logScr.texture);
     logScr.draw(['GÜNLÜK 07-B — SIZINTI', 'TAHLİYE SİSTEMİ ENFEKTELERİ SAĞLIKLI', 'İŞARETLİYOR! [E] KAYDI OKU'], '#68e8ff', '#06141a', 'ARAŞTIRMA KAYDI');
     const logPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.36), new THREE.MeshBasicMaterial({ map: logScr.texture }));
     logPlane.position.set(-3.8, 1.18, -30.1);
@@ -1092,6 +1095,7 @@ export class Level {
 
     // 2) Tahliye Asansörü Güvenlik Terminali (basınç 60 kPa olunca açılır, çığlıkçıyı tetikler)
     const elevScr = new ScreenCanvas(512, 256);
+    this.ownedTexs.push(elevScr.texture);
     elevScr.draw(['TAHLİYE PROTOKOLÜ', 'BASINÇ: 60 kPa GEREKLİ', '[E] TAHLİYE ASANSÖRÜNÜ ÇAĞIR'], '#ffbb44', '#160d04', 'GÜVENLİK TERMİNALİ');
     const elevPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.36), new THREE.MeshBasicMaterial({ map: elevScr.texture }));
     elevPlane.position.set(1.8, 1.25, -37.14);
@@ -1374,6 +1378,7 @@ export class Level {
     // Kontrol Kabini Ana Terminali (Tam ekran güvenli terminal açar)
     this.solid(-22.2, 0.52, -28.6, 1.1, 1.04, 1.6, this.mats.steelDark, 'prop');
     const dcScr = new ScreenCanvas(512, 256);
+    this.ownedTexs.push(dcScr.texture);
     dcScr.draw(
       ['VERİ MERKEZİ ANA TERMİNAL', 'PERSONEL YETKİ EŞLEŞTİRME', '[E] TERMİNALİ AÇ'],
       '#68e8ff',
@@ -1748,6 +1753,7 @@ export class Level {
         };
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map(cloneMat) : cloneMat(mesh.material);
       });
+      this.boomboxWrapper = wrapper;
       this.scene.add(wrapper);
       this.boomboxLoaded = true;
       this.setBoomBoxLit(this.powerOn);
@@ -2091,22 +2097,79 @@ export class Level {
 
   dispose(): void {
     this.particles = [];
-    for (const sp of this.particlePool) this.scene.remove(sp);
+    for (const sp of this.particlePool) {
+      this.scene.remove(sp);
+      (sp.material as THREE.Material).dispose();
+    }
     this.particlePool = [];
+
+    const sharedMats = new Set<THREE.Material>();
+    for (const v of Object.values(this.mats)) {
+      if (v && (v as THREE.Material).isMaterial) sharedMats.add(v as THREE.Material);
+    }
+    const skipRoots = new Set<THREE.Object3D>();
+    if (this.boomboxWrapper) skipRoots.add(this.boomboxWrapper);
+    for (const inf of this.infected) skipRoots.add(inf.root);
+    for (const d of this.doors) skipRoots.add(d.group);
+
+    // Sahneye ait tüm statik/ekran/cam/ışık geometrileri ve paylaşılmayan materyalleri eksiksiz temizle
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    const walk = (obj: THREE.Object3D) => {
+      if (skipRoots.has(obj) || (obj as THREE.Camera).isCamera) return;
+      const anyObj = obj as { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
+      if (anyObj.geometry && !disposedGeos.has(anyObj.geometry)) {
+        disposedGeos.add(anyObj.geometry);
+        anyObj.geometry.dispose();
+      }
+      if (anyObj.material) {
+        const ml = Array.isArray(anyObj.material) ? anyObj.material : [anyObj.material];
+        for (const mat of ml) {
+          if (mat && !sharedMats.has(mat) && !disposedMats.has(mat)) {
+            disposedMats.add(mat);
+            mat.dispose();
+          }
+        }
+      }
+      for (const ch of obj.children) walk(ch);
+    };
+    walk(this.scene);
+
+    // BoomBox klon materyallerini serbest bırak (önbellekteki geometri ve dokulara dokunma)
+    if (this.boomboxWrapper) {
+      this.boomboxWrapper.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || !m.material) return;
+        const ml = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of ml) {
+          if (mat && !sharedMats.has(mat) && !disposedMats.has(mat)) {
+            disposedMats.add(mat);
+            mat.dispose();
+          }
+        }
+      });
+      this.boomboxWrapper = null;
+      this.boomboxEmissiveMats = [];
+    }
+
     for (const inf of this.infected) inf.dispose();
     for (const d of this.doors) d.dispose();
-    for (const g of this.ownedGeos) g.dispose();
+    for (const g of this.ownedGeos) if (!disposedGeos.has(g)) g.dispose();
     this.ownedGeos = [];
-    for (const m of this.ownedMats) m.dispose();
+    for (const m of this.ownedMats) if (!disposedMats.has(m)) m.dispose();
     this.ownedMats = [];
     for (const t of this.ownedTexs) t.dispose();
     this.ownedTexs = [];
     this.termScreen?.texture.dispose();
     this.genScreen?.texture.dispose();
     this.ventScreen?.texture.dispose();
+    this.dustTex.dispose();
+    this.bloodTex.dispose();
+    this.sparkTex.dispose();
     if (this.rainPoints) {
-      this.rainPoints.geometry.dispose();
-      (this.rainPoints.material as THREE.Material).dispose();
+      if (!disposedGeos.has(this.rainPoints.geometry)) this.rainPoints.geometry.dispose();
+      const rm = this.rainPoints.material as THREE.Material;
+      if (!disposedMats.has(rm)) rm.dispose();
       this.rainPoints = null;
     }
   }

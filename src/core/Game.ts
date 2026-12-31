@@ -250,7 +250,7 @@ export class Game {
     if (maintPropCount > 0 && this.level instanceof Level) this.level.attachMaintenanceProps();
     if (Object.values(wpnGlbStatus).some(Boolean) && this.weaponView) {
       this.weaponView.attachWeaponGlbs();
-      if (this.level instanceof Level) this.level.attachShotgunWorldModel();
+      if (this.level instanceof Level) this.level.attachWeaponWorldModels();
     }
     this.loadTimings.glbMs = Math.round(performance.now() - tGlb);
 

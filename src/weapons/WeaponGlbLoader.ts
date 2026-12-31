@@ -333,17 +333,17 @@ export function cloneWeaponGlb(id: WeaponId, mats: Materials): WeaponGlbInstance
 }
 
 /**
- * Önbellekteki s7-shotgun-v2.glb'den kol/el/iskelet düğümlerini dışarıda bırakarak
+ * Önbellekteki silah GLB'sinden kol/el/iskelet düğümlerini dışarıda bırakarak
  * yalnızca silah gövdesinden oluşan hafif bir dünya (pickup) modeli klonlar.
  */
-export function cloneShotgunWorldModel(mats?: Materials): THREE.Group | null {
-  const src = cachedScenes.get('shotgun');
+export function cloneWeaponWorldModel(id: 'shotgun' | 'smg', mats?: Materials): THREE.Group | null {
+  const src = cachedScenes.get(id);
   if (!src) return null;
-  const gunNode = src.getObjectByName(ROOT_NAMES.shotgun);
+  const gunNode = src.getObjectByName(ROOT_NAMES[id]);
   if (!gunNode) return null;
 
   const wrapper = new THREE.Group();
-  wrapper.name = 'S7_Shotgun_WorldPickup';
+  wrapper.name = id === 'smg' ? 'S7_SMG_WorldPickup' : 'S7_Shotgun_WorldPickup';
   const gunClone = gunNode.clone(true);
 
   const armPrefixes = ['S7_Arms', 'S7_Hand', 'Hand_', 'Wrist_', 'Forearm_', 'Index_', 'Middle_', 'Pinky_', 'Ring_', 'Thumb_', 'S7_ReloadShell'];
@@ -371,18 +371,18 @@ export function cloneShotgunWorldModel(mats?: Materials): THREE.Group | null {
           cm.envMap = envMap;
           cm.envMapIntensity = 0.55;
         }
-        if (cm.name === 'S7_FrontBead') {
+        if (cm.name === 'S7_FrontBead' || cm.name === 'S7_RedDot') {
           cm.emissive = new THREE.Color(0xff3818);
-          cm.emissiveIntensity = 1.6;
+          cm.emissiveIntensity = id === 'smg' ? 1.1 : 1.6;
         }
         m.material = cm;
       }
     }
   });
 
-  // Gerçekçi yerleştirme: yan yatmış, hafif eğik pozisyona göre merkezle ve altını Y=0'a oturt
+  // Gerçekçi yerleştirme: yan yatmış pozisyona göre merkezle ve altını Y=0'a oturt
   wrapper.add(gunClone);
-  gunClone.rotation.set(0, 0, Math.PI / 2 - 0.14);
+  gunClone.rotation.set(0, 0, id === 'smg' ? Math.PI / 2 - 0.12 : Math.PI / 2 - 0.14);
   wrapper.updateMatrixWorld(true);
   const b = new THREE.Box3().setFromObject(wrapper);
   const c = b.getCenter(new THREE.Vector3());
@@ -390,4 +390,8 @@ export function cloneShotgunWorldModel(mats?: Materials): THREE.Group | null {
   gunClone.position.z -= c.z;
   gunClone.position.y -= b.min.y;
   return wrapper;
+}
+
+export function cloneShotgunWorldModel(mats?: Materials): THREE.Group | null {
+  return cloneWeaponWorldModel('shotgun', mats);
 }

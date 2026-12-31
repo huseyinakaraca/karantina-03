@@ -14,6 +14,8 @@ export interface DoorOptions {
   lampFace?: 1 | -1;
   /** Güç yoksa ve yedek besleme yoksa lamba sönük kalır. */
   powered?: boolean;
+  /** Özel merkezi durum göstergesi kullanılan kapılarda varsayılan yan lambayı gizler. */
+  hideLamp?: boolean;
 }
 
 /** Yukarı kayan kapı. Çarpışma kutusu yeterince açıldığında devre dışı kalır. */
@@ -141,7 +143,7 @@ export class Door {
       lampGroup.position.set(opts.cx + xOff, h + 0.22, opts.cz + faceSign * 0.155);
       lampGroup.rotation.y = faceSign > 0 ? 0 : Math.PI;
     }
-    this.group.add(lampGroup);
+    if (!opts.hideLamp) this.group.add(lampGroup);
     this.updateLamp();
   }
 

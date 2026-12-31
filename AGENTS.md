@@ -1,4 +1,4 @@
-# SEKTÖR-7 — Geliştirme ve Takip Kuralları (`AGENTS.md`)
+# karantina-03 — Geliştirme ve Takip Kuralları (`AGENTS.md`)
 
 - **Yol Haritası ve Durum Takibi:** Her anlamlı geliştirme sonunda [README.md](README.md) içindeki *"Bitirmemize kalanlar"* görev listesini ve [ROADMAP.md](ROADMAP.md) aşama durumlarını kontrol et. Durum değiştiyse aynı commit içinde güncelle; sıradaki tek somut işi güncel tut.
 - **Manuel Test Doğruluğu:** Fiziksel fare hissi, gerçek ses çıkışı veya bağımsız oyuncuyla 15–25 dk süre ölçümü gibi manuel doğrulama bekleyen maddeleri otomatik testler geçse dahi `[ ]` açık bırak ve eksik kısmı kısaca belirt.

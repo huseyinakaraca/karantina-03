@@ -167,7 +167,7 @@ export class HUD {
 
       <div class="overlay active" id="scr-loading" style="background:#06090b">
         <div class="panel" style="max-width:440px;text-align:left">
-          <div class="tag">SEKTÖR-7 · BAŞLATILIYOR</div>
+          <div class="tag">karantina-03 · BAŞLATILIYOR</div>
           <h2 style="margin-bottom:8px">KARANTİNA PROTOKOLÜ</h2>
           <p class="desc" id="loading-stage" style="color:#9ad8c8;margin:0">Dokular hazırlanıyor...</p>
         </div>
@@ -176,7 +176,7 @@ export class HUD {
       <div class="overlay menu-left" id="scr-menu">
         <div class="panel transparent">
           <div class="tag">BİRİM 03 · 4. AŞAMA</div>
-          <div class="title">SEKTÖR-7</div>
+          <div class="title">karantina-03</div>
           <div class="subtitle">KARANTİNA PROTOKOLÜ</div>
           <div class="btn-col">
             <button class="btn primary" id="btn-continue" style="display:none" disabled>Devam Et (Son Kayıt)</button>
@@ -191,7 +191,7 @@ export class HUD {
       <div class="overlay" id="scr-pause">
         <div class="panel">
           <div class="tag">DURAKLATILDI</div>
-          <h2>SEKTÖR-7</h2>
+          <h2>karantina-03</h2>
           <p class="desc" id="pause-lock-notice" style="display:none;color:#ffb84d;margin-bottom:12px"></p>
           <div class="btn-col">
             <button class="btn primary" id="btn-resume">Devam Et</button>

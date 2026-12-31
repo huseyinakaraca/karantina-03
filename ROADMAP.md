@@ -1,6 +1,6 @@
-# SEKTÖR-7 — Geliştirme Yol Haritası (`ROADMAP.md`)
+# karantina-03 — Geliştirme Yol Haritası (`ROADMAP.md`)
 
-Bu belge, **SEKTÖR-7** projesinin 5 aşamalı geliştirme planını, tamamlanma ölçütlerini ve güncel doğrulama durumunu izlemek için kullanılır.
+Bu belge, **karantina-03** projesinin 5 aşamalı geliştirme planını, tamamlanma ölçütlerini ve güncel doğrulama durumunu izlemek için kullanılır.
 
 ---
 
@@ -56,7 +56,7 @@ Bu belge, **SEKTÖR-7** projesinin 5 aşamalı geliştirme planını, tamamlanma
   - [x] İlk açılış donması iyileştirildi: gerçek aşamalı Türkçe yükleme ekranı, kareler arası bölünmüş prosedürel doku/GLB üretimi ve `renderer.compileAsync()` eklendi (`firstPaintMs`: `3.264 / 700 / 704 ms → 392 / 264 / 176 ms`, devam eden 60 sn oynanışta `143,3 FPS` ve `>100 ms` donma `0`; boş D3D11 shader önbelleği olan ilk soğuk profil açılışında tek seferlik `4.183 ms` sürücü bağlantısı kalıyor).
   - [x] V2 sürümlü gerçek zamanlı **Grafik ve Görüntü Ayarları** (`Düşük/Orta/Yüksek/Özel`, çizim ölçeği `%60–%125` + gerçek çözünürlük, FPS sınırı `30/60/90/120/144/Sınırsız`, gölge/efekt/parlaklık kalibrasyonu, otomatik çözünürlük, kamera sallantısı, tam ekran, `Uygula/İptal/Varsayılana Dön`, `1366×768` uyumlu) ve çakışmayan F3 kare grafiği eklendi.
   - [x] Sahne maliyeti ve bellek temizliği: 12 gereksiz global `PointLight` kaldırıldı, oda bazlı statik geometri ve S7 pompalı statik gövde birleştirildi (`drawCalls -%38`, rota FPS `52,1 → 73,4 FPS`, üretim `shaderCompileMs 2.824 ms`). 10 yeniden başlatmada doku/geometri/program sızıntısı **`+0 / +0 / +0`** seviyesine indirildi (`ShotgunGlbLoader` 74→2 paylaşımlı iskelet + `Level`/`WeaponView` tam temizlik). Ayrıntılar: [docs/performance.md](docs/performance.md).
-  - [x] Yerel oyuncu testi modu (`?playtest=1`, `Playtest.ts`, izole checkpoint, bölüm bazlı süre/ölüm/takılma kaydı, `F4` sorun işareti, Türkçe Markdown/JSON rapor indirme) ve çift tıklamalı Windows başlatıcısı (`SEKTOR-7-Test.cmd`) eklendi.
+  - [x] Yerel oyuncu testi modu (`?playtest=1`, `Playtest.ts`, izole checkpoint, bölüm bazlı süre/ölüm/takılma kaydı, `F4` sorun işareti, Türkçe Markdown/JSON rapor indirme) ve çift tıklamalı Windows başlatıcısı (`karantina-03-Test.cmd`) eklendi.
   - [ ] Depo enfektelerinin ilk kez uyanıp görünür olduğu pencerede (Intel UHD iGPU) gözlenen tek seferlik shader/doku pikinin (`267–303 ms`) ve 45 dk gerçek oyuncu / fiziksel fare hissinin yarınki `?playtest=1` testinde doğrulanması.
 - **Tamamlanma ölçütü:** Boom Box optimizasyonu, üç grafik profili, yoğun çatışma kare süreleri/indirme boyutu ölçümleri ve çevre/ses/HUD cilasının tamamlanması.
 - **Doğrulama durumu:** Performans, indirme boyutu ve üç grafik profili tamamlandı (`26/26` Vitest, `tsc --noEmit && vite build`, 1080p Chrome benchmark ve iki tahliye rotası geçti); **çevre, ses ve HUD cilası sıradaki iş**.

@@ -359,7 +359,7 @@ export class PlaytestTracker {
 
   buildMarkdownReport(): string {
     const s = this.session ?? this.loadFromStorage();
-    if (!s) return '# SEKTÖR-7 Oyuncu Test Raporu\n\nAktif test oturumu bulunamadı.\n';
+    if (!s) return '# karantina-03 Oyuncu Test Raporu\n\nAktif test oturumu bulunamadı.\n';
 
     const activeMin = s.activePlaySec / 60;
     const diffMin = activeMin - TARGET_MINUTES;
@@ -371,7 +371,7 @@ export class PlaytestTracker {
           : `45 dakikalık tasarım hedefinden ${diffMin.toFixed(1)} dk uzun`;
 
     const lines: string[] = [
-      '# SEKTÖR-7 — Yerel Oyuncu Test Raporu',
+      '# karantina-03 — Yerel Oyuncu Test Raporu',
       '',
       `- **Oturum Kimliği:** \`${s.sessionId}\``,
       `- **Durum:** ${s.completed ? 'Tamamlandı (Tahliye)' : `Devam Ediyor / Yarıda Bırakıldı (Bölüm ${s.currentChapter})`}`,

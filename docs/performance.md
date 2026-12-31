@@ -1,4 +1,4 @@
-# SEKTÖR-7 — 4. Aşama Performans ve Grafik Ölçümleri (`docs/performance.md`)
+# karantina-03 — 4. Aşama Performans ve Grafik Ölçümleri (`docs/performance.md`)
 
 Bu belge, `perf/graphics-pass` dalında yapılan donma (hitch) giderme, sahne maliyeti azaltma ve gerçek zamanlı grafik ayarları çalışmasının ölçülebilir sonuçlarını özetler.
 

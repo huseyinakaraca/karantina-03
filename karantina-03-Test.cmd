@@ -5,7 +5,7 @@ cd /d "%~dp0"
 
 echo.
 echo ========================================================
-echo   SEKTOR-7 - Yerel Oyuncu Testi Baslaticisi
+echo   karantina-03 - Yerel Oyuncu Testi Baslaticisi
 echo ========================================================
 echo.
 
@@ -19,7 +19,7 @@ if errorlevel 1 (
 )
 
 if not exist "%~dp0package.json" (
-  echo [HATA] package.json bulunamadi. Bu dosya SEKTOR-7 proje kokunde calismalidir.
+  echo [HATA] package.json bulunamadi. Bu dosya karantina-03 proje kokunde calismalidir.
   echo.
   pause
   exit /b 1

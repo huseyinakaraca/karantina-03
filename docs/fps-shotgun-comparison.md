@@ -1,4 +1,4 @@
-# SEKTÖR-7 — 1. Şahıs S7 Pompalı Tüfek ve Eldivenli Eller (Önce / Sonra)
+# karantina-03 — 1. Şahıs S7 Pompalı Tüfek ve Eldivenli Eller (Önce / Sonra)
 
 Bu belge, Blender 5.2'de özgün olarak modellenip `public/models/fps/s7-shotgun.glb` (`974,1 KB`, `16.706` üçgen, `11` gömülü PBR doku) olarak dışa aktarılan **S7 tesis güvenlik pompalı tüfeği**, **anatomik eldivenli eller** ve **yeniden kullanılabilir parmak/kol iskeleti** için `1920×1080` aynı açı/ışık karşılaştırmasını içerir.
 

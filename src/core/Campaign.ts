@@ -1,5 +1,5 @@
 /**
- * SEKTÖR-7 — 8 Bölümlük Karantina ve Tahliye Senaryo Durum Makinesi
+ * karantina-03 — 8 Bölümlük Karantina ve Tahliye Senaryo Durum Makinesi
  * Tüm görev kimlikleri, ön koşullar, bulmacalar, kararlar ve kayıt verileri tek kaynaktan yönetilir.
  */
 

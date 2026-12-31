@@ -19,7 +19,7 @@ function die(msg) {
   process.exit(1);
 }
 
-// 1. Projenin gerçekten SEKTÖR-7 olduğunu doğrula
+// 1. Projenin gerçekten karantina-03 olduğunu doğrula
 const pkgPath = join(ROOT, 'package.json');
 if (!existsSync(pkgPath)) die('package.json bulunamadı.');
 let pkg;
@@ -28,8 +28,8 @@ try {
 } catch {
   die('package.json okunamadı.');
 }
-if (pkg.name !== 'sektor-7') {
-  die(`Beklenen proje "sektor-7", ancak bulunan "${pkg.name ?? 'bilinmiyor'}".`);
+if (pkg.name !== 'karantina-03') {
+  die(`Beklenen proje "karantina-03", ancak bulunan "${pkg.name ?? 'bilinmiyor'}".`);
 }
 
 const viteBin = join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
@@ -59,8 +59,8 @@ function isPortFree(port) {
   });
 }
 
-function isSektor7Html(html) {
-  return html.includes('SEKTÖR-7') || html.includes('SEKTOR-7');
+function isProjectHtml(html) {
+  return html.includes('karantina-03') || html.includes('SEKTÖR-7') || html.includes('SEKTOR-7');
 }
 
 function findChrome() {
@@ -88,7 +88,7 @@ async function waitForServer(port, maxMs = 15000) {
   const t0 = Date.now();
   while (Date.now() - t0 < maxMs) {
     const r = await fetchHtml(port, 800);
-    if (r.ok && isSektor7Html(r.body)) return true;
+    if (r.ok && isProjectHtml(r.body)) return true;
     await new Promise((r) => setTimeout(r, 250));
   }
   return false;
@@ -102,7 +102,7 @@ for (let p = START_PORT; p <= END_PORT; p++) {
   const free = await isPortFree(p);
   if (!free) {
     const res = await fetchHtml(p);
-    if (res.ok && isSektor7Html(res.body)) {
+    if (res.ok && isProjectHtml(res.body)) {
       targetPort = p;
       reused = true;
       break;
@@ -124,13 +124,13 @@ if (reused) {
     console.log(JSON.stringify({ ok: true, reused: true, port: targetPort, url, root: ROOT }));
     process.exit(0);
   }
-  console.log(`Mevcut SEKTÖR-7 sunucusu doğrulandı: http://127.0.0.1:${targetPort}/`);
+  console.log(`Mevcut karantina-03 sunucusu doğrulandı: http://127.0.0.1:${targetPort}/`);
   console.log(`Tarayıcı açılıyor: ${url}`);
   openBrowser(url);
   process.exit(0);
 }
 
-console.log(`SEKTÖR-7 test sunucusu başlatılıyor (port ${targetPort})...`);
+console.log(`karantina-03 test sunucusu başlatılıyor (port ${targetPort})...`);
 const vite = spawn(
   process.execPath,
   [viteBin, '--host', '127.0.0.1', '--port', String(targetPort), '--strictPort'],

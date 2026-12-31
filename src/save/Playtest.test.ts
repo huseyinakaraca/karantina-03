@@ -104,7 +104,7 @@ describe('PlaytestTracker & Save isolation', () => {
     expect(s.markers.length).toBe(50);
 
     const md = tr.buildMarkdownReport();
-    expect(md).toContain('SEKTÖR-7 — Yerel Oyuncu Test Raporu');
+    expect(md).toContain('karantina-03 — Yerel Oyuncu Test Raporu');
     expect(md).toContain('45 dakikalık tasarım hedefi');
     expect(md).toContain('genellenemez');
     expect(md).toContain('Bölüm Bazında Özet');

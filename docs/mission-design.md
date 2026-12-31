@@ -1,4 +1,4 @@
-# SEKTÖR-7 — 45 Dakikalık Karantina ve Tahliye Senaryosu Tasarım Belgesi (`docs/mission-design.md`)
+# karantina-03 — 45 Dakikalık Karantina ve Tahliye Senaryosu Tasarım Belgesi (`docs/mission-design.md`)
 
 Bu belge, `feat/campaign-45min` dalında kurulan 8 bölümlük senaryonun oda bağlantılarını, amaçlarını, etkileşimlerini, başarısızlık/kurtarma yollarını ve kabul ölçütlerini tanımlar.
 

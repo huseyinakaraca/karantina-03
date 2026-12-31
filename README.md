@@ -1,8 +1,8 @@
-# SEKTÖR-7 — Karantina Protokolü
+# karantina-03 — Karantina Protokolü
 
 Terk edilmiş bir araştırma tesisinde geçen, TypeScript, Three.js (WebGL 2), Vite, Vitest ve Web Audio API ile geliştirilmiş masaüstü tarayıcı tabanlı 3B 1. şahıs zombi FPS oyunu.
 
-![SEKTÖR-7 Oynanış](docs/screens/03-combat-after.png)
+![karantina-03 Oynanış](docs/screens/03-combat-after.png)
 
 ## Bitirmemize kalanlar
 

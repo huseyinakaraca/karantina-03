@@ -1,6 +1,6 @@
 # Varlık ve Lisans Kaydı (`ASSETS.md`)
 
-Bu dosyada **SEKTÖR-7** projesinde kullanılan tüm harici ve prosedürel varlıklar, kaynak bağlantıları, üreticiler, lisans koşulları, yapılan değişiklikler ve dağıtım hakları belgelenmiştir. Özgün kaynak kodu [MIT Lisansı](LICENSE) altındadır; harici varlıklar aşağıdaki kendi lisanslarını korur.
+Bu dosyada **karantina-03** projesinde kullanılan tüm harici ve prosedürel varlıklar, kaynak bağlantıları, üreticiler, lisans koşulları, yapılan değişiklikler ve dağıtım hakları belgelenmiştir. Özgün kaynak kodu [MIT Lisansı](LICENSE) altındadır; harici varlıklar aşağıdaki kendi lisanslarını korur.
 
 ## Harici HDRI Ortam Haritası (Poly Haven — CC0 1.0 Universal)
 
@@ -52,7 +52,7 @@ Bu dosyada **SEKTÖR-7** projesinde kullanılan tüm harici ve prosedürel varl�
 - Projede **hiçbir ücretli işlem yapılmamıştır**.
 - **Higgsfield** veya başka bir ücretli üretken medya platformu kullanılmamıştır.
 
-## SEKTÖR-7 — Özgün Blender modelleri
+## karantina-03 — Özgün Blender modelleri
 Proje için üretilen dört V2 silah modeli (`public/models/fps/s7-*-v2.glb`), jeneratör odasının 12 parçası (`public/models/generator/`, 01–12) ve bakım koridoru prop'ları (`assets-source/blender/maintenance/` → `public/models/maintenance/`) Blender 5.2 ile tamamen özgün olarak üretilip GLB formatında sunulur:
 - `medkit_case.glb` (~105 KB) — Kırık beyaz/bordo endüstriyel ilk yardım çantası, taşıma kulpu, 2 mandal, köşe korumaları ve `"İLK YARDIM"` etiketi.
 - `ammo_box.glb` (~74 KB) — Mat zeytin yeşili metal mühimmat kutusu, menteşeli kapak, mandal, katlanır kulp ve `"9MM MÜHİMMAT"` etiketi.

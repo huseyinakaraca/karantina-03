@@ -83,6 +83,7 @@ export interface LevelEvents {
   onElevatorCalled?(): void;
   onShortcutOpened?(): void;
   onEvacDoorOpened?(route: 'loud' | 'quiet'): void;
+  onStartEvacCinematic?(): void;
   onCheckpointReached?(id: CheckpointId): void;
   onCampaignNotice?(msg: string, dur?: number): void;
   onOpenDataCenterTerminal?(): void;
@@ -231,10 +232,21 @@ export class Level {
   private evacDoorLeftPivot: THREE.Group | null = null;
   private evacDoorRightPivot: THREE.Group | null = null;
   private evacVehicleBeaconMat: THREE.MeshStandardMaterial | null = null;
+  private evacVehicleRoot: THREE.Group | null = null;
+  private evacVehicleCollider: Collider | null = null;
+  private evacWheels: THREE.Group[] = [];
+  private evacHeadlightMat: THREE.MeshStandardMaterial | null = null;
+  private evacHeadlight: THREE.SpotLight | null = null;
+  private evacShutterMesh: THREE.Mesh | null = null;
+  private evacShutterCollider: Collider | null = null;
+  private evacExitLampMats: THREE.MeshStandardMaterial[] = [];
+  private evacRadioScreen: ScreenCanvas | null = null;
+  private evacRadioBtnMat: THREE.MeshStandardMaterial | null = null;
   private evacDoorAnim = 0;
   private evacDoorTarget = 0;
   private evacBoardingActive = false;
   private evacBoardingT = 0;
+  private evacCinematicDone = false;
   private shotgunWorldAttached = false;
   private smgWorldAttached = false;
   private rifleWorldAttached = false;
@@ -753,12 +765,12 @@ export class Level {
     this.doors.push(mntDoor);
     (this as { maintenanceDoor: Door }).maintenanceDoor = mntDoor;
 
-    // Güvenlik Terminali (gözlem camı sağ köşesi — göz hizasına yakın, oyuncuya dönük, sağlam ayak + klavye + kablo)
+    // Güvenlik Terminali (masaya paralel, +Z oyuncuya dönük, taban arka yarıda, klavye ortalı)
     this.solid(1.38, 0.45, -3.35, 1.24, 0.90, 0.62, this.mats.steelDark, 'prop');
     const monGroup = new THREE.Group();
-    monGroup.position.set(1.38, 0.90, -3.40);
-    monGroup.rotation.y = -0.44;
-    const baseGeo = new THREE.BoxGeometry(0.32, 0.03, 0.24);
+    monGroup.position.set(1.44, 0.90, -3.48);
+    monGroup.rotation.y = 0;
+    const baseGeo = new THREE.BoxGeometry(0.32, 0.03, 0.22);
     const neckGeo = new THREE.BoxGeometry(0.10, 0.26, 0.08);
     const bodyGeo = new THREE.BoxGeometry(0.76, 0.48, 0.075);
     const bezelGeo = new THREE.BoxGeometry(0.80, 0.52, 0.04);
@@ -773,19 +785,19 @@ export class Level {
     monBezel.position.set(0, 0.46, -0.01);
     monGroup.add(monBase, monNeck, monBezel, monBody);
 
-    // Detaylı klavye (gövde + tuş bloğu + bilek desteği)
+    // Detaylı klavye (ekran önünde ortalı ve tamamen masa yüzeyinin içinde)
     const kbBaseGeo = new THREE.BoxGeometry(0.46, 0.022, 0.18);
     const kbKeysGeo = new THREE.BoxGeometry(0.41, 0.014, 0.11);
     this.ownedGeos.push(kbBaseGeo, kbKeysGeo);
     const kbBase = new THREE.Mesh(kbBaseGeo, this.mats.gunBlack);
-    kbBase.position.set(-0.02, 0.011, 0.24);
+    kbBase.position.set(0, 0.011, 0.25);
     const kbKeys = new THREE.Mesh(kbKeysGeo, this.mats.steelDark);
-    kbKeys.position.set(-0.02, 0.024, 0.22);
+    kbKeys.position.set(0, 0.024, 0.23);
     monGroup.add(kbBase, kbKeys);
     (this.zoneGroups.get(this.buildZone) ?? this.scene).add(monGroup);
-    // Arka güç ve veri kablosu duvara iner
-    this.pipe(1.44, 1.24, -3.48, 1.48, 0.92, -3.72, 0.014, this.mats.cable);
-    this.pipe(1.48, 0.92, -3.72, 1.50, 0.22, -3.86, 0.014, this.mats.cable);
+    // Arka güç ve veri kablosu masanın arka kenarından aşağı iner (cam çerçevesine saplanmaz)
+    this.pipe(1.44, 1.05, -3.56, 1.44, 0.90, -3.65, 0.014, this.mats.cable);
+    this.pipe(1.44, 0.90, -3.65, 1.44, 0.06, -3.65, 0.014, this.mats.cable);
 
     this.termScreen = new ScreenCanvas(512, 320);
     if (this.campaign.fusePicked && this.spareFuseGlb) this.spareFuseGlb.visible = false;
@@ -803,7 +815,7 @@ export class Level {
     this.interactables.push({
       id: 'terminal',
       label: '[E] Depo Geçişine İzin Ver',
-      pos: new THREE.Vector3(1.36, 1.36, -3.28),
+      pos: new THREE.Vector3(1.44, 1.36, -3.35),
       radius: 2.3,
       used: false,
       enabled: true,
@@ -1854,12 +1866,16 @@ export class Level {
     this.decor(2.0, -0.05, -34.0, 16.0, 0.1, 16.0, this.mats.floor, false, 0.25);
     this.decor(2.0, H + 0.05, -34.0, 16.2, 0.1, 16.2, this.labCeilingMat, false, 0.25);
 
-    // Dış duvarlar: Kuzey (Z=-42), Doğu (X=10), Güney doğu uzantısı (X: 6.125..10.0)
+    // Dış duvarlar: Kuzey (Z=-42), Doğu (X=10), Güney doğu uzantısı (X: 6.0..10.0)
     this.solid(2.0, H / 2, -42.0, 16.0, H, T, this.labWallMat, 'wall', true, 0.25);
     this.solid(10.0, H / 2, -34.0, T, H, 15.75, this.labWallMat, 'wall', true, 0.25);
-    this.solid(8.0625, H / 2, -26.0, 3.875, H, T, this.labWallMat, 'wall', true, 0.25);
-    // Görsel 6: YALNIZCA hazırlık odasının güney duvar yüzü tek ve tutarlı koyu gri tonda (boşluk ve renk yaması kapalı)
-    this.decor(7.0, H / 2, -25.86, 5.75, H, 0.05, this.prepSouthWallMat, false, 0.25);
+    this.solid(8.0, H / 2, -26.0, 4.0, H, T, this.labWallMat, 'wall', true, 0.25);
+    // Görsel 2: Depo kuzey duvarının kirli dokusu yerine iç güney yüzeyi tek hizada labWallMat ile kaplanır (yarık ve yama yok)
+    this.decor(5.05, H / 2, -26.145, 2.0, H, 0.04, this.labWallMat, false, 0.25);
+    this.decor(2.4375, H / 2, -26.145, 2.875, H, 0.04, this.labWallMat, false, 0.25);
+    this.decor(-3.4375, H / 2, -26.145, 4.875, H, 0.04, this.labWallMat, false, 0.25);
+    this.decor(0, 3.1, -26.145, 2.0, 1.4, 0.04, this.labWallMat, false, 0.25);
+    this.decor(6.0, H / 2, -26.12, 0.14, H, 0.14, this.mats.steelDark, false); // köşe bitiş profili
 
     // Batı duvar (X=-6): Z=-35..-33 arası Araştırma Çıkış Kapısı (labExitDoor — çıkış terminaliyle açılır)
     this.solid(-6.0, H / 2, -29.5, T, H, 7.0, this.labWallMat, 'wall', true, 0.25);
@@ -1890,7 +1906,7 @@ export class Level {
     (this.zoneGroups.get(this.buildZone) ?? this.scene).add(lxFace);
 
     // İzole Numune & Ekipman Hazırlık Yan Odası (X: 4..10, Z: -42..-26)
-    this.solid(4.0, H / 2, -27.55, T, H, 2.9, this.labWallMat, 'wall', true, 0.25);       // Z: -29.0..-26.1
+    this.solid(4.0, H / 2, -27.5, T, H, 3.0, this.labWallMat, 'wall', true, 0.25);        // Z: -29.0..-26.0
     this.solid(4.0, 3.15, -30.55, T, 1.3, 3.1, this.labWallMat, 'wall', true, 0.25);      // kapı üstü (Z: -32.1..-29.0)
     this.solid(4.0, 3.15, -34.8, T, 1.3, 5.4, this.labWallMat, 'wall', true, 0.25);       // cam üstü (Z: -37.5..-32.1)
     this.solid(4.0, 0.55, -34.8, T, 1.1, 5.4, this.mats.steel);                           // cam altı
@@ -2272,14 +2288,22 @@ export class Level {
       this.events.onArmorPickup ? this.events.onArmorPickup(25) : true,
     );
 
-    // Soğuk laboratuvar tavan lambaları + Görsel 6: doğu duvarına 2 metal konsolla sabitlenmiş sıcak beyaz armatür
+    // Soğuk laboratuvar tavan lambaları + Görsel 3: doğu duvarına paralel, montaj plakalı ve iki uçtan konsollu armatür
     this.lamp(-1.5, H - 0.06, -30.0, 0xe4f6ff, 5.4, 14, false, false);
     this.lamp(0.5, H - 0.06, -37.0, 0xdcf2ff, 5.2, 14, true, false);
     this.lamp(7.2, H - 0.06, -34.0, 0xdceef8, 3.8, 10, false, false);
-    for (const wz of [-34.72, -34.28]) {
-      this.decor(9.62, 2.55, wz, 0.56, 0.05, 0.05, this.mats.steelDark, false);
+    for (const wz of [-34.76, -34.24]) {
+      this.decor(9.855, 2.55, wz, 0.04, 0.12, 0.10, this.mats.steelDark, false); // duvar montaj plakası
+      this.decor(9.70, 2.55, wz, 0.30, 0.04, 0.04, this.mats.steelDark, false);  // konsol kolu (armatür ucuna bağlanır)
     }
-    this.lamp(9.35, 2.55, -34.5, 0xffd2a0, 3.0, 6.5, false, false);
+    this.decor(9.54, 2.55, -34.5, 0.16, 0.07, 0.64, this.mats.steelDark, false);
+    const sconceDiffMat = new THREE.MeshStandardMaterial({ color: 0xffe4c0, emissive: 0xffd2a0, emissiveIntensity: 1.85, roughness: 0.4 });
+    this.ownedMats.push(sconceDiffMat);
+    const sconceDiff = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.015, 0.56), sconceDiffMat);
+    sconceDiff.position.set(9.54, 2.51, -34.5);
+    this.ownedGeos.push(sconceDiff.geometry);
+    labGrp.add(sconceDiff);
+    this.lamp(9.44, 2.44, -34.5, 0xffd2a0, 3.0, 6.5, false, false, true);
   }
 
   // ---------- 6. Batı Bakım Katı & Başlangıca Kestirme ----------
@@ -2306,25 +2330,26 @@ export class Level {
       for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 9.0 * 0.25, uv.getY(i) * rampHyp * 0.25);
       this.ownedGeos.push(geo);
       const m = new THREE.Mesh(geo, this.mats.floor);
-      m.rotation.set(-Math.PI / 2 - sign * rampAngle, 0, 0);
+      // PlaneGeometry yerel +Y ekseni -Math.PI/2 dönüşte dünya -Z (kuzey) olur -> +sign doğru eğim yönüdür
+      m.rotation.set(-Math.PI / 2 + sign * rampAngle, 0, 0);
       m.position.set(midX, basinDepth * 0.5, cz);
       m.receiveShadow = true;
       westGrp.add(m);
     };
-    mkRamp(basinN + rampLen / 2, 1);  // kuzey rampa (Z: -26.8..-25.4)
-    mkRamp(basinS - rampLen / 2, -1); // güney rampa (Z: -21.6..-20.2)
+    mkRamp(basinN + rampLen / 2, 1);  // kuzey rampa (Z: -26.8 yüksek -> -25.4 alçak)
+    mkRamp(basinS - rampLen / 2, -1); // güney rampa (Z: -21.6 alçak -> -20.2 yüksek)
 
-    // Görsel 5: Sarı yön çizgisi orta eksende (X=-10.5) kuru zemin, her iki rampa ve havza tabanında kesintisiz devam eder
+    // Görsel 4: Sarı yön çizgisi orta eksende (X=-10.5) kuru zemin, her iki rampa ve havza tabanında aynı doğrultuda devam eder
     const wetLineMat = new THREE.MeshStandardMaterial({ color: 0x6f5a1e, roughness: 0.36, metalness: 0.08 });
     this.ownedMats.push(wetLineMat);
     this.decor(midX, 0.003, (-41.95 + basinN) / 2, 0.12, 0.004, basinN - -41.95, this.mats.lineYellow, false);
     this.decor(midX, 0.003, (basinS + 1.8) / 2, 0.12, 0.004, 1.8 - basinS, this.mats.lineYellow, false);
-    this.decor(midX, basinDepth + 0.006, (flatN + flatS) / 2, 0.12, 0.004, flatS - flatN + 0.06, wetLineMat, false);
+    this.decor(midX, basinDepth + 0.006, (flatN + flatS) / 2, 0.12, 0.004, flatS - flatN + 0.04, wetLineMat, false);
     for (const [rcz, sgn] of [[basinN + rampLen / 2, 1], [basinS - rampLen / 2, -1]] as const) {
-      const rlGeo = new THREE.PlaneGeometry(0.12, rampHyp + 0.04);
+      const rlGeo = new THREE.PlaneGeometry(0.12, rampHyp + 0.03);
       this.ownedGeos.push(rlGeo);
       const rl = new THREE.Mesh(rlGeo, wetLineMat);
-      rl.rotation.set(-Math.PI / 2 - sgn * rampAngle, 0, 0);
+      rl.rotation.set(-Math.PI / 2 + sgn * rampAngle, 0, 0);
       rl.position.set(midX, basinDepth * 0.5 + 0.006, rcz);
       westGrp.add(rl);
     }
@@ -2434,12 +2459,18 @@ export class Level {
     this.ownedMats.push(wetEdgeMat);
     this.decor(midX, basinDepth + 0.002, (flatN + flatS) / 2, 8.7, 0.002, flatS - flatN - 0.1, wetEdgeMat, false);
 
-    // Gider ızgarası (havza tabanının doğu duvar tarafındaki en alçak emiş noktası)
+    // Görsel 4: Gömülü emiş çukuru, açık metal ızgara çubukları ve ortada flanşlı emiş ağzı
     const drainX = -6.70, drainZ = -25.0;
-    this.decor(drainX, basinDepth + 0.006, drainZ, 0.84, 0.012, 0.84, this.mats.steelDark, false);
+    this.decor(drainX, basinDepth + 0.004, drainZ - 0.42, 0.90, 0.016, 0.06, this.mats.steelDark, false);
+    this.decor(drainX, basinDepth + 0.004, drainZ + 0.42, 0.90, 0.016, 0.06, this.mats.steelDark, false);
+    this.decor(drainX - 0.42, basinDepth + 0.004, drainZ, 0.06, 0.016, 0.84, this.mats.steelDark, false);
+    this.decor(drainX + 0.42, basinDepth + 0.004, drainZ, 0.06, 0.016, 0.84, this.mats.steelDark, false);
+    this.decor(drainX, basinDepth + 0.002, drainZ, 0.80, 0.004, 0.80, this.mats.gunBlack, false); // çukur tabanı
     for (let gi = -2; gi <= 2; gi++) {
-      this.decor(drainX + gi * 0.14, basinDepth + 0.014, drainZ, 0.035, 0.01, 0.74, this.mats.steel, false);
+      if (gi === 0) continue; // merkez emiş flanşı için açıklık bırak
+      this.decor(drainX + gi * 0.14, basinDepth + 0.011, drainZ, 0.032, 0.010, 0.78, this.mats.steel, false);
     }
+    this.decor(drainX, basinDepth + 0.022, drainZ, 0.22, 0.036, 0.22, this.mats.steelDark, false); // merkez flanş tabanı
 
     this.westSparkLight = new THREE.PointLight(0x44d8ff, 2.2, 6.8, 2);
     this.westSparkLight.position.set(midX, 0.48, (basinN + basinS) / 2);
@@ -2520,17 +2551,25 @@ export class Level {
     this.westPumpLeverPivot = pLever;
     westGrp.add(motorGrp, pGauge, pgNeedle, pHood, pLamp, pLever);
 
-    // Ortak pipeRun ile 90° dirsekli, kelepçeli, flanşlı emiş ve çıkış boruları (tam gider ızgarası merkezine iner)
+    // Görsel 4 & 5: Duvara yakın dirsekli emiş borusu gider merkez flanşına oturur; çıkış hattı tabelanın kuzey dışından tavana bağlanır
     this.pipeRun([
       [pumpX, 0.42, pumpZ + 0.44],
       [-6.22, 0.42, pumpZ + 0.44],
       [-6.22, 0.42, drainZ],
       [drainX, 0.42, drainZ],
-      [drainX, basinDepth + 0.012, drainZ],
-    ], 0.058, this.mats.pipe, false);
-    this.decor(drainX, basinDepth + 0.02, drainZ, 0.18, 0.04, 0.18, this.mats.steelDark, false); // gider bağlantı flanşı
-    // Duvara bağlı çıkış hattı
-    this.pipeRun([[pumpX + 0.18, 0.92, pumpZ - 0.10], [-6.14, 0.92, pumpZ - 0.10], [-6.14, 2.2, pumpZ - 0.10]], 0.046, this.mats.pipe, false);
+      [drainX, basinDepth + 0.030, drainZ],
+    ], 0.056, this.mats.pipe, false);
+    this.decor(drainX, basinDepth + 0.044, drainZ, 0.18, 0.028, 0.18, this.mats.steel, false); // emiş ağzı bileziği
+    this.pipeRun([
+      [pumpX, 0.92, pumpZ - 0.34],
+      [-6.22, 0.92, pumpZ - 0.34],
+      [-6.22, 0.92, -29.22],
+      [-6.22, H, -29.22],
+    ], 0.046, this.mats.pipe, false);
+    this.decor(-6.22, H - 0.04, -29.22, 0.20, 0.08, 0.20, this.mats.steelDark, false); // tavan flanşı
+    for (const cy of [1.6, 2.6]) {
+      this.decor(-6.18, cy, -29.22, 0.14, 0.06, 0.16, this.mats.steelDark, false);
+    }
     for (const cz of [-27.2, -26.0]) {
       this.decor(-6.16, 0.42, cz, 0.14, 0.16, 0.06, this.mats.steelDark, false);
     }
@@ -2640,11 +2679,10 @@ export class Level {
     });
 
     // Kuzey geçiş duvarı (Z = -42.0): X: -11.5..-8.5 arası İhlal Servis Kapısı (breachDoor)
+    // Tam genişlikteki üst duvar (Y: 3.6..5.45) ve X=-16..-15 kapatması buildEvacuationArea() içinde tek parça örülür
     this.solid(-13.25, H / 2, -42.0, 3.6, H, T, this.mats.concreteBlock);
     this.solid(-7.25, H / 2, -42.0, 2.6, H, T, this.mats.concreteBlock);
     this.solid(-10.0, 3.05, -42.0, 3.0, 1.1, T, this.mats.concreteBlock);
-    // Görsel 11: Tahliye holünün yüksek tavanı (5.4 m) ile arasındaki güney üst duvar boşluğu kapatıldı
-    this.solid(-10.0, 4.5, -42.0, 10.0, 1.8, T, this.mats.concreteBlock);
 
     const brCol = this.world.add([-11.5, 0, -42.08], [-8.5, 2.5, -41.92], 'door');
     const brDoor = new Door({ cx: -10.0, cz: -42.0, width: 3.0, height: 2.5, normal: 'z', auto: true, locked: true, lampSide: 'right', lampFace: 1, lampY: 2.94 }, brCol, this.mats.steelYellow, this.mats.steelDark, this.mats.hazard);
@@ -3155,27 +3193,73 @@ export class Level {
     return 0;
   }
 
-  // ---------- 7. Tahliye Alanı (İki Çıkış Seçimi + Yağmur + Dışarıdan Süzülen Gün Işığı) ----------
+  // ---------- 7. Tahliye Alanı (İki Çıkış Seçimi + Yağmur + Araç Çıkış Kepengi & Servis Yolu) ----------
   private buildEvacuationArea(): void {
     const H = 5.4, T = 0.25;
     // Zemin (X: -16..8, Z: -56..-42): saçak altı kuru beton, yağmur alan dış rampa ıslak beton
     this.decor(-4.0, -0.05, -45.15, 24.4, 0.1, 6.1, this.mats.floor, false, 0.25);
     this.decor(-4.0, -0.05, -52.1, 24.4, 0.1, 7.8, this.mats.wetFloor, false, 0.22);
-    // Bekleme holü tavanı kapalı (Z: -48..-42) — cast=true ile dış güneş ışığı içeri keskin çizgi çizmez
-    this.decor(-4.0, H + 0.05, -45.0, 24.4, 0.1, 6.2, this.mats.concrete, true, 0.25);
-    // Dış gökyüzü paneli (bulutlu gün ışığı atmosferi)
+    // Bekleme holü tavanı (Z: -48.20..-41.85) iki duvara tam bindirilip ışık sızıntısı kesilir
+    this.decor(-4.0, H + 0.05, -45.025, 24.6, 0.14, 6.45, this.mats.concrete, true, 0.25);
+
+    // Görsel 6 & 7: Harita dışına çıkış boşluğu (X: -16..-15, Z: -42) ve sağ üst açık duvar (Y: 3.6..5.45) tamamen kapatıldı
+    this.solid(-15.5, H / 2, -42.0, 1.25, H, T, this.mats.concreteBlock);
+    this.solid(-4.0, 4.525, -42.0, 24.5, 1.85, T, this.mats.concreteBlock);
+
+    // Dış gökyüzü paneli (bulutlu gün ışığı atmosferi — dış servis yolunu da kapsar)
     const skyPanel = new THREE.Mesh(
-      new THREE.PlaneGeometry(24.0, 8.2),
+      new THREE.PlaneGeometry(46.0, 8.6),
       new THREE.MeshBasicMaterial({ color: 0x6b8798, side: THREE.DoubleSide }),
     );
     skyPanel.rotation.x = Math.PI / 2;
-    skyPanel.position.set(-4.0, H + 0.2, -52.0);
+    skyPanel.position.set(7.0, H + 0.2, -52.2);
     this.scene.add(skyPanel);
 
-    // Dış duvarlar (Z = -56, X = -16, X = 8)
+    // Dış duvarlar (Z = -56, X = -16, doğu duvar X = 8 araç çıkış kepengi etrafında bölünür)
     this.solid(-4.0, H / 2, -56.0, 24.4, H, T, this.mats.concreteBlock);
     this.solid(-16.0, H / 2, -49.0, T, H, 14.4, this.mats.concreteBlock);
-    this.solid(8.0, H / 2, -49.0, T, H, 14.4, this.mats.concreteBlock);
+    this.solid(8.0, H / 2, -46.6, T, H, 9.6, this.mats.concreteBlock);     // Z: -51.4..-41.8
+    this.solid(8.0, H / 2, -55.6, T, H, 1.2, this.mats.concreteBlock);     // Z: -56.2..-55.0
+    this.solid(8.0, 4.4, -53.2, T, 2.0, 3.6, this.mats.concreteBlock);     // kepenk üstü Z: -55.0..-51.4, Y: 3.4..5.4
+
+    // Motorlu Araç Çıkış Kepengi (X = 8.0, Z = -53.2 merkezli, 3.6 m genişlik x 3.4 m yükseklik)
+    const evacGrp = this.zoneGroups.get(this.buildZone) ?? this.scene;
+    for (const tz of [-55.0, -51.4]) {
+      this.decor(8.0, 1.72, tz, 0.36, 3.44, 0.14, this.mats.steelDark, false);
+    }
+    this.decor(8.0, 3.50, -53.2, 0.38, 0.22, 3.88, this.mats.steelDark, false);
+    const shutterGeo = new THREE.BoxGeometry(0.14, 3.4, 3.56);
+    this.ownedGeos.push(shutterGeo);
+    const shutter = new THREE.Mesh(shutterGeo, this.mats.steel);
+    shutter.position.set(8.0, 1.7, -53.2);
+    shutter.castShadow = true;
+    shutter.receiveShadow = true;
+    evacGrp.add(shutter);
+    this.evacShutterMesh = shutter;
+    this.evacShutterCollider = this.world.add([7.92, 0, -55.0], [8.08, 3.4, -51.4], 'door');
+    this.sign(7.82, 4.02, -53.2, -Math.PI / 2, 'ARAÇ ÇIKIŞ KAPISI', 'OTOMATİK KEPENK · TAHLİYE', '#1c1506', '#ffcb48', 2.4, 0.44);
+    this.evacExitLampMats = [];
+    for (const lz of [-55.35, -51.05]) {
+      const lm = new THREE.MeshStandardMaterial({ color: 0x221004, emissive: 0xffaa22, emissiveIntensity: 1.5 });
+      this.ownedMats.push(lm);
+      this.evacExitLampMats.push(lm);
+      const lMesh = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.18, 0.22), lm);
+      lMesh.position.set(7.82, 3.0, lz);
+      this.ownedGeos.push(lMesh.geometry);
+      evacGrp.add(lMesh);
+    }
+
+    // Dış Servis Yolu (X: 8..30, Z: -56.2..-50.0 — kepenk açılınca siyah boşluk görünmez)
+    this.decor(19.0, -0.05, -53.1, 22.4, 0.1, 6.2, this.mats.wetFloor, false, 0.22);
+    this.decor(19.0, 0.008, -53.2, 22.0, 0.01, 0.14, this.mats.lineYellow, false);
+    this.solid(19.0, 0.55, -56.1, 22.2, 1.1, 0.25, this.mats.concreteBlock);
+    this.solid(19.0, 0.55, -50.1, 22.2, 1.1, 0.25, this.mats.concreteBlock);
+    this.solid(30.0, H / 2, -53.1, 0.35, H, 6.4, this.mats.concreteBlock); // uzak karanlık tesis sınırı
+    for (const px of [13.5, 21.5]) {
+      this.decor(px, 2.2, -55.8, 0.10, 4.4, 0.10, this.mats.steelDark, false);
+      this.decor(px, 4.35, -55.1, 0.12, 0.12, 1.4, this.mats.steelDark, false);
+      this.lamp(px, 4.22, -54.6, 0xc8e4f5, 5.2, 15, false, false, true);
+    }
 
     // Bekleme holü ile dış tahliye rampası arasındaki ayırıcı duvar (Z = -48.0):
     // 1) Batı Sessiz Bakım Kapısı: X = -13.0 (width 1.6 → -13.8..-12.2)
@@ -3194,22 +3278,24 @@ export class Level {
     this.doors.push(loadDoor);
     (this as { loadingBayDoor: Door }).loadingBayDoor = loadDoor;
 
-    // Seçenek B: Uzun Sessiz Bakım Yolu Kapısı (Alarm çalmaz)
+    // Seçenek B: Uzun Sessiz Bakım Yolu Kapısı (Alarm çalmaz) — Görsel 8: yatay metal kayıt sembolün altında (midBarY: -0.62)
     const quietCol = this.world.add([-13.8, 0, -48.08], [-12.2, 2.4, -47.92], 'door');
-    const quietDoor = new Door({ cx: -13.0, cz: -48.0, width: 1.6, height: 2.4, normal: 'z', auto: true, locked: true }, quietCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
+    const quietDoor = new Door({ cx: -13.0, cz: -48.0, width: 1.6, height: 2.4, normal: 'z', auto: true, locked: true, midBarY: -0.62 }, quietCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
     quietDoor.onMove = (open) => this.events.onDoorMove(new THREE.Vector3(-13.0, 1.2, -48.0), open);
-    // Görsel 15: Biyotehlike işareti doğrudan kapı kanadına bağlı — kapı açılırken birlikte yukarı çıkar
-    const qBioGeo = new THREE.PlaneGeometry(1.15, 1.15);
-    this.ownedGeos.push(qBioGeo);
+    // Tek parça koyu arka plaka + biyotehlike sembolü doğrudan kapı kanadına bağlı (profil kesmez, birlikte yükselir)
+    const qPlateGeo = new THREE.BoxGeometry(1.18, 1.18, 0.012);
+    const qBioGeo = new THREE.PlaneGeometry(1.12, 1.12);
+    this.ownedGeos.push(qPlateGeo, qBioGeo);
+    const qPlate = new THREE.Mesh(qPlateGeo, this.cleanCabMat);
+    qPlate.position.set(0, 0.16, 0.056);
     const qBio = new THREE.Mesh(qBioGeo, this.getDecalMat('biohazard_stencil'));
-    qBio.position.set(0, 0.08, 0.056);
-    quietDoor.panel.add(qBio);
+    qBio.position.set(0, 0.16, 0.064);
+    quietDoor.panel.add(qPlate, qBio);
     this.scene.add(quietDoor.group);
     this.doors.push(quietDoor);
     (this as { quietBypassDoor: Door }).quietBypassDoor = quietDoor;
 
-    // Görsel 14: Eski dev siyah duvar yerine zemine oturan 1.56 m K-07 kargo konteyneri siperi
-    const evacGrp = this.zoneGroups.get(this.buildZone) ?? this.scene;
+    // Görsel 14 (önceki turdan): zemine oturan 1.56 m K-07 kargo konteyneri siperi
     this.solid(-10.5, 0.78, -50.4, 1.30, 1.56, 2.80, this.mats.crateOlive, 'prop');
     this.decor(-10.5, 1.56, -50.4, 1.34, 0.05, 2.84, this.mats.steelDark, false);
     for (const sz of [-51.78, -49.02]) {
@@ -3218,13 +3304,18 @@ export class Level {
     this.sign(-9.84, 1.02, -50.4, Math.PI / 2, 'K-07', 'KARGO KONTEYNERİ', '#1d2416', '#f2cf58', 0.96, 0.34);
     this.sign(-11.16, 1.02, -50.4, -Math.PI / 2, 'K-07', 'KARGO KONTEYNERİ', '#1d2416', '#f2cf58', 0.96, 0.34);
 
-    // Seçim tabelaları, kat planı panosu ve yön çizgileri
+    // Seçim tabelaları, kat planı panosu ve Görsel 7 temiz bağlantılı zemin çizgileri
     this.sign(0, 3.45, -47.82, 0, 'HIZLI ÇIKIŞ — YÜKLEME KAPISI', 'UYARI: YÜKSEK GÜRÜLTÜ & ALARM', '#200c08', '#ff6a44', 2.9, 0.56);
     this.sign(-13.0, 3.05, -47.82, 0, 'SESSİZ BAKIM YOLU', 'UZUN ROTA · ALARMSIZ ÇIKIŞ', '#0c1c1e', '#68e8ff', 2.4, 0.52);
-    this.sign(-4.0, 3.2, -55.8, 0, 'TAHLİYE NOKTASI — SEKTÖR-7', 'YAĞMURLU DIŞ RAMPA', '#0c1e14', '#66ffaa', 3.4, 0.64);
-    this.decor(0, 0.006, -45.5, 0.16, 0.01, 5.2, this.mats.lineYellow, false);
-    this.decor(-13.0, 0.006, -45.5, 0.12, 0.01, 5.2, this.mats.lineWhite, false);
-    this.decor(-6.5, 0.006, -44.2, 13.2, 0.01, 0.12, this.mats.lineWhite, false);
+    this.sign(-4.2, 3.2, -55.82, 0, 'TAHLİYE NOKTASI — SEKTÖR-7', 'YAĞMURLU DIŞ RAMPA', '#0c1e14', '#66ffaa', 3.4, 0.64);
+    // Beyaz yürüyüş hattı: breachDoor (-10, -42.15) -> ana eksen (-13..0, -45.0) -> iki kapı eşiği
+    this.decor(-10.0, 0.005, -43.575, 0.12, 0.006, 2.85, this.mats.lineWhite, false);
+    this.decor(-6.5, 0.005, -45.0, 13.12, 0.006, 0.12, this.mats.lineWhite, false);
+    this.decor(-13.0, 0.005, -46.425, 0.12, 0.006, 2.85, this.mats.lineWhite, false);
+    this.decor(0.0, 0.005, -46.425, 0.12, 0.006, 2.85, this.mats.lineWhite, false);
+    // Sarı eşik güvenlik sınır şeritleri (yalnızca kapı önlerinde)
+    this.decor(-13.0, 0.006, -47.55, 1.85, 0.006, 0.14, this.mats.lineYellow, false);
+    this.decor(0.0, 0.006, -47.55, 3.10, 0.006, 0.14, this.mats.lineYellow, false);
 
     // Görsel 12: İki kapı arasındaki geniş boş duvarda tek sefer çizilen Tahliye Kat Planı Panosu
     const fpCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
@@ -3371,77 +3462,181 @@ export class Level {
       },
     });
 
-    // Zırhlı Kurtarma Aracı (dış avlu içinde X=3.2, Z=-53.2 — arka çift kapısı batıya -X yönüne bakar)
+    // Görsel 11 & 12: Özgün detaylı 4x4 zırhlı kurtarma aracı (tam yükseklikte çarpışma, ayrı döner tekerlekler, farlar, açılır arka kapılar)
     const vx = 3.2, vz = -53.2;
-    this.world.add([vx - 1.75, 0, vz - 1.05], [vx + 1.75, 2.0, vz + 1.05], 'prop');
+    this.evacVehicleCollider = this.world.add([vx - 2.05, 0, vz - 1.22], [vx + 2.05, 3.2, vz + 1.22], 'prop');
     const vHull = new THREE.Group();
     vHull.position.set(vx, 0, vz);
-    const bodyGeo = new THREE.BoxGeometry(3.4, 1.48, 2.05);
-    const cabGeo = new THREE.BoxGeometry(1.15, 0.72, 1.92);
-    const glassGeo = new THREE.BoxGeometry(0.12, 0.50, 1.66);
-    const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.28, 16);
-    const vDoorGeo = new THREE.BoxGeometry(0.08, 1.18, 0.70);
-    const beaconGeo = new THREE.CylinderGeometry(0.12, 0.14, 0.18, 12);
-    this.ownedGeos.push(bodyGeo, cabGeo, glassGeo, wheelGeo, vDoorGeo, beaconGeo);
+    this.evacVehicleRoot = vHull;
 
-    const chassis = new THREE.Mesh(bodyGeo, this.mats.crateOlive);
-    chassis.position.set(0.0, 1.10, 0.0);
-    chassis.castShadow = true;
-    chassis.receiveShadow = true;
-    const cab = new THREE.Mesh(cabGeo, this.mats.steelDark);
-    cab.position.set(1.18, 1.76, 0.0);
-    const wind = new THREE.Mesh(glassGeo, this.mats.glass);
-    wind.position.set(1.74, 1.78, 0.0);
-    vHull.add(chassis, cab, wind);
+    const armorMat = new THREE.MeshStandardMaterial({ color: 0x3b4d3f, roughness: 0.56, metalness: 0.32 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e2528, roughness: 0.62, metalness: 0.55 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x141719, roughness: 0.88, metalness: 0.08 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0x525d62, roughness: 0.42, metalness: 0.72 });
+    const winMat = new THREE.MeshStandardMaterial({ color: 0x1a2c38, roughness: 0.18, metalness: 0.65 });
+    const interiorMat = new THREE.MeshStandardMaterial({ color: 0x0b0f11, roughness: 0.92, metalness: 0.05 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: 0x55120c, emissive: 0xff2a18, emissiveIntensity: 1.1 });
+    this.evacHeadlightMat = new THREE.MeshStandardMaterial({ color: 0xd8e8ee, emissive: 0xfff0d0, emissiveIntensity: 0.25 });
+    this.ownedMats.push(armorMat, trimMat, tireMat, rimMat, winMat, interiorMat, tailMat, this.evacHeadlightMat);
 
-    for (const [wx, wz] of [[-1.12, -0.96], [-1.12, 0.96], [1.12, -0.96], [1.12, 0.96]] as const) {
-      const wh = new THREE.Mesh(wheelGeo, this.mats.gunBlack);
-      wh.rotation.x = Math.PI / 2;
-      wh.position.set(wx, 0.42, wz);
-      wh.castShadow = true;
-      vHull.add(wh);
+    // Zemin temas gölgesi
+    const shadowPlaneGeo = new THREE.PlaneGeometry(4.4, 2.55);
+    const shadowPlaneMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.52, depthWrite: false });
+    this.ownedGeos.push(shadowPlaneGeo);
+    this.ownedMats.push(shadowPlaneMat);
+    const contactShadow = new THREE.Mesh(shadowPlaneGeo, shadowPlaneMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.set(0, 0.012, 0);
+    vHull.add(contactShadow);
+
+    const addVBox = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material, rx = 0, rz = 0) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      this.ownedGeos.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, 0, rz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      vHull.add(m);
+      return m;
+    };
+
+    // Ana gövde, kabin, eğimli kaput, ön cam, koyu iç hacim, tamponlar, çamurluklar, yan aynalar ve arka basamak
+    addVBox(2.90, 1.56, 2.12, -0.52, 1.24, 0, armorMat);            // kapalı kasa
+    addVBox(2.60, 0.14, 1.96, -0.52, 2.08, 0, trimMat);             // tavan rafı
+    addVBox(1.12, 1.02, 2.04, 1.42, 0.96, 0, armorMat);             // motor bölmesi
+    addVBox(0.92, 0.62, 1.92, 1.08, 1.68, 0, armorMat, 0, -0.18);   // eğimli zırhlı kabin üstü
+    addVBox(0.08, 0.50, 1.68, 1.56, 1.68, 0, winMat, 0, -0.28);     // ön cam
+    addVBox(0.18, 1.26, 1.62, -1.94, 1.18, 0, interiorMat);         // arka iç karanlık boşluk
+    addVBox(0.24, 0.24, 2.24, 2.04, 0.56, 0, trimMat);              // ön çelik tampon
+    addVBox(0.22, 0.20, 2.20, -2.04, 0.50, 0, trimMat);             // arka basamak / tampon
+    addVBox(3.70, 0.18, 0.26, -0.10, 0.44, -1.10, trimMat);         // sol basamak/marşpiyel
+    addVBox(3.70, 0.18, 0.26, -0.10, 0.44, 1.10, trimMat);          // sağ basamak/marşpiyel
+    for (const sz of [-1.14, 1.14]) {
+      addVBox(0.08, 0.22, 0.20, 1.42, 1.52, sz, trimMat);           // yan ayna
+      addVBox(1.06, 0.14, 0.28, -1.24, 0.84, sz * 0.94, trimMat);   // arka çamurluk
+      addVBox(1.06, 0.14, 0.28, 1.26, 0.84, sz * 0.94, trimMat);    // ön çamurluk
+      addVBox(0.08, 0.18, 0.24, -1.99, 0.92, sz * 0.72, tailMat);   // arka stop lambası
+      addVBox(0.08, 0.16, 0.26, 1.99, 0.90, sz * 0.66, this.evacHeadlightMat); // ön far
     }
 
-    this.evacVehicleBeaconMat = new THREE.MeshStandardMaterial({ color: 0x332206, emissive: 0xffaa22, emissiveIntensity: 1.8 });
-    this.ownedMats.push(this.evacVehicleBeaconMat);
-    const beacon = new THREE.Mesh(beaconGeo, this.evacVehicleBeaconMat);
-    beacon.position.set(0.35, 2.12, 0.0);
-    vHull.add(beacon);
+    // Yan tahliye şerit ve yazıları (araca bağlı — hareket ederken birlikte gider)
+    const sideSignGeo = new THREE.PlaneGeometry(1.85, 0.44);
+    const sideSignTex = signTexture('TAHLİYE · SEKTÖR-7', 'ZIRHLI KURTARMA', { bg: '#18241d', fg: '#6affad', border: '#6affad' });
+    const sideSignMat = new THREE.MeshStandardMaterial({ map: sideSignTex, roughness: 0.5, metalness: 0.1 });
+    this.ownedGeos.push(sideSignGeo);
+    this.ownedTexs.push(sideSignTex);
+    this.ownedMats.push(sideSignMat);
+    for (const sz of [-1.07, 1.07]) {
+      const ss = new THREE.Mesh(sideSignGeo, sideSignMat);
+      ss.position.set(-0.52, 1.36, sz);
+      ss.rotation.y = sz > 0 ? 0 : Math.PI;
+      vHull.add(ss);
+    }
 
-    // Arka açılır çift kapı (batı ucu: X = -1.72 yerel -> dünya X = 1.48)
+    // 4 ayrı dönebilen tekerlek grubu (lastik + çelik jant + bijon göbeği)
+    this.evacWheels = [];
+    const tireGeo = new THREE.CylinderGeometry(0.44, 0.44, 0.30, 18);
+    const rimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.32, 12);
+    const hubGeo = new THREE.BoxGeometry(0.32, 0.08, 0.34);
+    this.ownedGeos.push(tireGeo, rimGeo, hubGeo);
+    for (const [wx, wz] of [[-1.24, -1.04], [-1.24, 1.04], [1.26, -1.04], [1.26, 1.04]] as const) {
+      const wg = new THREE.Group();
+      wg.position.set(wx, 0.44, wz);
+      const tMesh = new THREE.Mesh(tireGeo, tireMat);
+      tMesh.rotation.x = Math.PI / 2;
+      tMesh.castShadow = true;
+      const rMesh = new THREE.Mesh(rimGeo, rimMat);
+      rMesh.rotation.x = Math.PI / 2;
+      const hBar = new THREE.Mesh(hubGeo, trimMat);
+      wg.add(tMesh, rMesh, hBar);
+      vHull.add(wg);
+      this.evacWheels.push(wg);
+    }
+
+    // Korumalı kafesli tepe lambası (silueti silmeyen dengeli parlaklık)
+    const beaconGeo = new THREE.CylinderGeometry(0.11, 0.12, 0.15, 12);
+    const cageGeo = new THREE.BoxGeometry(0.30, 0.19, 0.30);
+    this.ownedGeos.push(beaconGeo, cageGeo);
+    this.evacVehicleBeaconMat = new THREE.MeshStandardMaterial({ color: 0x332206, emissive: 0xffaa22, emissiveIntensity: 1.05 });
+    const cageMat = new THREE.MeshStandardMaterial({ color: 0x1e2428, wireframe: true });
+    this.ownedMats.push(this.evacVehicleBeaconMat, cageMat);
+    const beacon = new THREE.Mesh(beaconGeo, this.evacVehicleBeaconMat);
+    beacon.position.set(0.35, 2.22, 0.0);
+    const cage = new THREE.Mesh(cageGeo, cageMat);
+    cage.position.set(0.35, 2.22, 0.0);
+    vHull.add(beacon, cage);
+
+    // Ön far ışığı (sinematikte yanar)
+    this.evacHeadlight = new THREE.SpotLight(0xfff1d4, 0, 26, Math.PI * 0.24, 0.65, 1.3);
+    this.evacHeadlight.position.set(2.05, 0.96, 0);
+    const hlTarget = new THREE.Object3D();
+    hlTarget.position.set(12, 0.2, 0);
+    vHull.add(this.evacHeadlight, hlTarget);
+    this.evacHeadlight.target = hlTarget;
+
+    // Arka açılır çift kapı (batı ucu: X = -1.96 yerel)
+    const vDoorGeo = new THREE.BoxGeometry(0.08, 1.24, 0.78);
+    this.ownedGeos.push(vDoorGeo);
     const dLeft = new THREE.Group();
-    dLeft.position.set(-1.72, 1.06, -0.70);
-    const dlMesh = new THREE.Mesh(vDoorGeo, this.mats.steelDark);
-    dlMesh.position.set(0, 0, 0.35);
+    dLeft.position.set(-1.96, 1.18, -0.78);
+    const dlMesh = new THREE.Mesh(vDoorGeo, trimMat);
+    dlMesh.position.set(0, 0, 0.39);
     dLeft.add(dlMesh);
     const dRight = new THREE.Group();
-    dRight.position.set(-1.72, 1.06, 0.70);
-    const drMesh = new THREE.Mesh(vDoorGeo, this.mats.steelDark);
-    drMesh.position.set(0, 0, -0.35);
+    dRight.position.set(-1.96, 1.18, 0.78);
+    const drMesh = new THREE.Mesh(vDoorGeo, trimMat);
+    drMesh.position.set(0, 0, -0.39);
     dRight.add(drMesh);
     this.evacDoorLeftPivot = dLeft;
     this.evacDoorRightPivot = dRight;
     vHull.add(dLeft, dRight);
     evacGrp.add(vHull);
 
-    // Avlu içi reflektörlü bariyerler, mühürlü sandıklar, gider ızgarası ve kısa yön şeritleri
-    this.decor(-1.8, 0.45, -54.8, 2.2, 0.9, 0.24, this.mats.hazard, true);
-    this.decor(-1.8, 0.008, -51.4, 2.8, 0.01, 0.14, this.mats.lineYellow, false);
-    this.decor(0.4, 0.008, -52.4, 0.14, 0.01, 2.0, this.mats.lineYellow, false);
+    // Sarı araç çıkış güzergâhı (telsiz, K-07 ve bariyer bu güzergâhın dışında)
+    this.decor(2.2, 0.008, -53.2, 11.4, 0.01, 0.14, this.mats.lineYellow, false);
     this.decor(-6.2, 0.006, -53.2, 1.2, 0.01, 0.8, this.mats.steelDark, false); // avlu gideri
     this.addCrate(-13.6, -54.2, 1.2, 0.9, 1.0, this.mats.steelDark);
-    this.addCrate(6.4, -50.2, 1.1, 0.85, 1.1, this.mats.crateOlive);
+    this.addCrate(6.4, -49.5, 1.0, 0.85, 1.0, this.mats.crateOlive);
 
-    // Final Adım 1: Tahliye Telsizi
-    const rx = -4.2, rz = -50.8;
-    this.solid(rx, 0.52, rz, 0.56, 1.04, 0.44, this.cleanCabMat, 'prop');
-    const rBody = this.decor(rx, 1.16, rz, 0.40, 0.24, 0.24, this.mats.steelDark, false, 0.5, true);
-    this.decor(rx + 0.15, 1.48, rz - 0.06, 0.02, 0.46, 0.02, this.mats.gunBlack, false); // telsiz anteni
-    this.sign(rx, 1.62, rz - 0.22, 0, 'TAHLİYE TELSİZİ', '[E] KONUM BİLDİR', '#0b181e', '#68f0ff', 1.10, 0.28);
+    // Görsel 9 & 10: Kuzey yan duvarda yağmur siperlikli Saha Haberleşme İstasyonu + katı koruma bariyeri
+    const rx = -4.2, rz = -55.48;
+    this.solid(rx, 0.62, rz, 0.78, 1.24, 0.44, this.cleanCabMat, 'prop');
+    this.decor(rx, 2.08, rz + 0.10, 1.24, 0.06, 0.78, this.mats.steelDark, false); // yağmur siperliği
+    this.decor(rx - 0.56, 1.66, rz - 0.16, 0.05, 0.84, 0.05, this.mats.steelDark, false);
+    this.decor(rx + 0.56, 1.66, rz - 0.16, 0.05, 0.84, 0.05, this.mats.steelDark, false);
+    // Hoparlör ızgarası, spiral kablolu ahize ve ofset anten (yazıyı kesmez!)
+    this.decor(rx - 0.22, 1.02, rz + 0.23, 0.22, 0.22, 0.03, this.mats.gunBlack, false);
+    const rBody = this.decor(rx + 0.26, 1.06, rz + 0.25, 0.09, 0.26, 0.07, this.mats.gunBlack, false, 0.5, true); // ahize
+    this.pipe(rx + 0.26, 0.93, rz + 0.25, rx + 0.18, 0.80, rz + 0.24, 0.016, this.mats.cable);
+    this.decor(rx + 0.48, 1.06, rz - 0.04, 0.20, 0.05, 0.05, this.mats.steelDark, false); // anten yan konsolu
+    this.decor(rx + 0.62, 1.56, rz - 0.04, 0.024, 1.04, 0.024, this.mats.steel, false); // tabela dışı sağ anten
+    this.evacRadioBtnMat = new THREE.MeshStandardMaterial({ color: 0x260806, emissive: 0xff3b2a, emissiveIntensity: 1.5 });
+    this.ownedMats.push(this.evacRadioBtnMat);
+    const rBtn = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.05), this.evacRadioBtnMat);
+    rBtn.position.set(rx + 0.08, 0.96, rz + 0.24);
+    this.ownedGeos.push(rBtn.geometry);
+    evacGrp.add(rBtn);
+    this.evacRadioScreen = new ScreenCanvas(512, 256);
+    this.ownedTexs.push(this.evacRadioScreen.texture);
+    const rsFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.56, 0.28),
+      new THREE.MeshBasicMaterial({ map: this.evacRadioScreen.texture }),
+    );
+    rsFace.position.set(rx, 1.42, rz + 0.04);
+    this.ownedGeos.push(rsFace.geometry);
+    evacGrp.add(rsFace);
+    this.setEvacRadioCalledVisual();
+    this.sign(rx, 1.80, rz - 0.26, 0, 'TAHLİYE TELSİZİ', 'SAHA HABERLEŞME İSTASYONU', '#0b181e', '#68f0ff', 1.18, 0.28);
+
+    // Katı, zemine ankrajlı kısa sarı-siyah koruma bariyeri (telsizin doğu yanında, araç yolunun dışında)
+    this.solid(-3.0, 0.44, -55.30, 0.24, 0.88, 0.90, this.mats.hazard, 'prop');
+    this.decor(-3.0, 0.05, -55.30, 0.34, 0.10, 0.98, this.mats.steelDark, false);
+
     this.interactables.push({
       id: 'evac_radio',
       label: '[E] Tahliye Telsizinden Konum Bildir',
-      pos: new THREE.Vector3(rx, 1.16, rz),
+      pos: new THREE.Vector3(rx, 1.16, rz + 0.28),
       radius: 2.5,
       used: false,
       enabled: true,
@@ -3449,7 +3644,7 @@ export class Level {
       onUse: () => {
         if (this.campaign.evacRadioCalled) return;
         this.campaign.evacRadioCalled = true;
-        if (this.evacVehicleBeaconMat) this.evacVehicleBeaconMat.emissive.setHex(0x28ff78);
+        this.setEvacRadioCalledVisual();
         this.evacDoorTarget = 1;
         const boardIt = this.interactables.find((i) => i.id === 'evac_board');
         if (boardIt) boardIt.enabled = true;
@@ -3458,27 +3653,29 @@ export class Level {
       },
     });
 
-    // Final Adım 2: Kurtarma Aracına Biniş (telsizden sonra açılır)
+    // Final Adım 2: Kurtarma Aracına Biniş (sinematik finali başlatır)
     this.interactables.push({
       id: 'evac_board',
       label: '[E] Tahliyeyi Tamamla',
-      pos: new THREE.Vector3(0.7, 1.1, -53.2),
+      pos: new THREE.Vector3(0.45, 1.1, -53.2),
       radius: 2.6,
       used: false,
       enabled: false,
       onUse: () => {
-        if (!this.campaign.evacRadioCalled || this.campaign.evacBoarded || this.evacBoardingActive) return;
+        if (!this.campaign.evacRadioCalled || this.evacCinematicDone || this.evacBoardingActive) return;
         this.evacBoardingActive = true;
-        this.evacBoardingT = 0;
+        this.evacCinematicDone = true;
         this.evacDoorTarget = 0;
-        this.events.onCampaignNotice?.('Kurtarma aracına binildi! Kapılar kapanıyor...', 3.0);
+        const it = this.interactables.find((i) => i.id === 'evac_board');
+        if (it) { it.used = true; it.enabled = false; }
+        this.events.onStartEvacCinematic?.();
       },
     });
 
-    // Dışarıdan süzülen soğuk gün ışığı (gölge atan)
+    // Dışarıdan süzülen soğuk gün ışığı (açık dış avlunun tam üstüne alındı — kapalı hole sızmaz)
     const daylight = new THREE.DirectionalLight(0xc2dff0, 1.85);
-    daylight.position.set(-2, 14, -46);
-    daylight.target.position.set(-4, 0, -53);
+    daylight.position.set(-2, 14, -51.5);
+    daylight.target.position.set(-2, 0, -53.0);
     daylight.castShadow = true;
     daylight.shadow.mapSize.set(1024, 1024);
     daylight.shadow.bias = -0.0005;
@@ -3486,13 +3683,13 @@ export class Level {
     daylight.shadow.camera.near = 1;
     daylight.shadow.camera.far = 42;
     daylight.shadow.camera.left = -16;
-    daylight.shadow.camera.right = 16;
+    daylight.shadow.camera.right = 18;
     daylight.shadow.camera.top = 12;
     daylight.shadow.camera.bottom = -12;
     this.evacDaylight = daylight;
     this.scene.add(daylight, daylight.target);
 
-    // Görsel 13: Havada asılı lamba kaldırıldı; kuzey/güney dış duvarlarına çelik kollu 2 dış projektör eklendi
+    // Kuzey/güney dış duvarlarına çelik kollu 2 dış projektör
     const mkFlood = (fx: number, fz: number, dirZ: 1 | -1) => {
       this.decor(fx, 4.45, fz + dirZ * 0.24, 0.08, 0.08, 0.48, this.mats.steelDark, false);
       this.decor(fx, 4.38, fz + dirZ * 0.46, 0.46, 0.16, 0.22, this.mats.steel, false);
@@ -3500,16 +3697,16 @@ export class Level {
     };
     mkFlood(-4.0, -55.82, 1);
     mkFlood(-4.0, -48.18, -1);
-    // Görsel 11: Bekleme holü iç aydınlatması koridor boyunca dengeli dağıtıldı
-    this.lamp(-12.0, H - 0.1, -45.0, 0xffb364, 4.4, 13, false, false);
-    this.lamp(-6.0, H - 0.1, -45.0, 0xffb364, 4.8, 14, false, false);
-    this.lamp(0.0, H - 0.1, -45.0, 0xffb364, 4.6, 13, false, false);
+    // Görsel 7: Bekleme holü iç aydınlatması koridor boyunca yumuşak sıcak beyaz olarak eşit dağıtıldı
+    for (const lx of [-13.0, -8.5, -4.0, 0.5]) {
+      this.lamp(lx, H - 0.1, -45.0, 0xffd6a0, 4.4, 13, false, false);
+    }
 
-    // Yağmur çizgileri (LineSegments: ince düşen yağmur şeritleri)
-    const count = 260;
+    // Yağmur çizgileri (dış avlu ve çıkış servis yolunu kapsar)
+    const count = 300;
     const pos = new Float32Array(count * 6);
     for (let i = 0; i < count; i++) {
-      const rx = -15.5 + Math.random() * 23.0;
+      const rx = -15.5 + Math.random() * 41.0;
       const ry = Math.random() * 5.2;
       const rz = -55.6 + Math.random() * 7.2;
       pos[i * 6] = rx; pos[i * 6 + 1] = ry; pos[i * 6 + 2] = rz;
@@ -4077,7 +4274,7 @@ export class Level {
     }
     this.syncQuietPanel();
     if (this.campaign.evacRadioCalled) {
-      if (this.evacVehicleBeaconMat) this.evacVehicleBeaconMat.emissive.setHex(0x28ff78);
+      this.setEvacRadioCalledVisual();
       this.evacDoorAnim = this.evacDoorTarget = 1;
       if (this.evacDoorLeftPivot) this.evacDoorLeftPivot.rotation.y = 1.65;
       if (this.evacDoorRightPivot) this.evacDoorRightPivot.rotation.y = -1.65;
@@ -4667,19 +4864,11 @@ export class Level {
       }
     }
 
-    // Zırhlı kurtarma aracı arka çift kapı animasyonu & biniş zamanlayıcısı
+    // Zırhlı kurtarma aracı arka çift kapı animasyonu
     if (Math.abs(this.evacDoorAnim - this.evacDoorTarget) > 0.002) {
       this.evacDoorAnim = THREE.MathUtils.lerp(this.evacDoorAnim, this.evacDoorTarget, Math.min(1, dt * 3.2));
       if (this.evacDoorLeftPivot) this.evacDoorLeftPivot.rotation.y = this.evacDoorAnim * 1.65;
       if (this.evacDoorRightPivot) this.evacDoorRightPivot.rotation.y = -this.evacDoorAnim * 1.65;
-    }
-    if (this.evacBoardingActive) {
-      this.evacBoardingT += dt;
-      if (this.evacBoardingT >= 1.0) {
-        this.evacBoardingActive = false;
-        this.campaign.evacBoarded = true;
-        this.events.onCampaignChanged?.();
-      }
     }
 
     // Raylı vinç yük yönlendirme animasyonu (~5.0 sn: ikaz -> kaldır -> sola Hat-B'ye taşı -> indir)
@@ -4858,6 +5047,91 @@ export class Level {
     }
   }
 
+  private setEvacRadioCalledVisual(): void {
+    const called = this.campaign.evacRadioCalled;
+    if (this.evacRadioScreen) {
+      this.evacRadioScreen.draw(
+        called
+          ? ['KONUM ALINDI · ARACA BİN', 'ARKA KAPILAR AÇIK']
+          : ['TAHLİYE FREKANSI: 148.6', '[E] KONUM BİLDİR'],
+        called ? '#5aff9a' : '#68f0ff',
+        called ? '#04180d' : '#06141a',
+        'TAHLİYE TELSİZİ',
+        true,
+      );
+    }
+    if (this.evacRadioBtnMat) this.evacRadioBtnMat.emissive.setHex(called ? 0x28ff78 : 0xff3b2a);
+    if (this.evacVehicleBeaconMat) this.evacVehicleBeaconMat.emissive.setHex(called ? 0x28ff78 : 0xffaa22);
+  }
+
+  /** Eski kayıtta oyuncu artık kapatılmış harita dışı boşlukta başlıyorsa en yakın güvenli noktaya taşır. */
+  clampPlayerToWalkable(x: number, z: number): { x: number; z: number } {
+    if (z <= -41.9 && z >= -48.1 && x < -15.4) return { x: -10.0, z: -44.5 };
+    if (z > -42.1 && x < -14.8) return { x: -10.0, z: -44.5 };
+    if (x < -15.6 && z < -48.0) return { x: -13.0, z: -50.5 };
+    if (x > 7.6 && z < -48.0) return { x: 4.5, z: -50.5 };
+    if (z < -55.6) return { x: Math.max(-15.0, Math.min(6.5, x)), z: -54.0 };
+    return { x, z };
+  }
+
+  getEvacVehiclePos(out = new THREE.Vector3()): THREE.Vector3 {
+    if (this.evacVehicleRoot) out.copy(this.evacVehicleRoot.position);
+    else out.set(3.2, 0, -53.2);
+    return out;
+  }
+
+  /** 8–12 sn oyun içi tahliye sinematiğini sürer (kapı kapanışı -> far + kepenk -> araç çıkışı). */
+  updateEvacCinematic(t: number, dt: number): void {
+    // 0-2 sn: arka kapılar kapanır
+    if (t < 2.0) {
+      this.evacDoorTarget = 0;
+    }
+    if (Math.abs(this.evacDoorAnim - this.evacDoorTarget) > 0.002) {
+      this.evacDoorAnim = THREE.MathUtils.lerp(this.evacDoorAnim, this.evacDoorTarget, Math.min(1, dt * 3.8));
+      if (this.evacDoorLeftPivot) this.evacDoorLeftPivot.rotation.y = this.evacDoorAnim * 1.65;
+      if (this.evacDoorRightPivot) this.evacDoorRightPivot.rotation.y = -this.evacDoorAnim * 1.65;
+    }
+    // 2-5 sn: farlar yanar, motor hafif titrer, dış çıkış kepengi yükselir
+    const lightsOn = t >= 2.0;
+    if (this.evacHeadlight) this.evacHeadlight.intensity = lightsOn ? 18 : 0;
+    if (this.evacHeadlightMat) this.evacHeadlightMat.emissiveIntensity = lightsOn ? 2.6 : 0.25;
+    if (t >= 2.0 && this.evacShutterMesh) {
+      const shT = Math.min(1, (t - 2.0) / 2.6);
+      const easeSh = shT * shT * (3 - 2 * shT);
+      this.evacShutterMesh.position.y = THREE.MathUtils.lerp(1.7, 5.1, easeSh);
+      if (this.evacShutterCollider && shT > 0.55) this.evacShutterCollider.enabled = false;
+      for (const lm of this.evacExitLampMats) lm.emissive.setHex(shT > 0.4 ? 0x28ff78 : 0xffaa22);
+    }
+    // 5-9 sn: araç tesisten çıkıp yağmurlu servis yolunda uzaklaşır, tekerlekler alınan mesafeye göre döner
+    if (this.evacVehicleRoot) {
+      const prevX = this.evacVehicleRoot.position.x;
+      if (t >= 5.0) {
+        const moveT = Math.min(1, (t - 5.0) / 4.2);
+        const easeM = moveT * moveT * (3 - 2 * moveT);
+        this.evacVehicleRoot.position.x = THREE.MathUtils.lerp(3.2, 23.5, easeM);
+      }
+      const dx = this.evacVehicleRoot.position.x - prevX;
+      if (Math.abs(dx) > 1e-5) {
+        for (const w of this.evacWheels) w.rotation.z -= dx / 0.44;
+      }
+      this.evacVehicleRoot.position.y = t >= 2.0 && t < 9.5 ? Math.sin(t * 44) * 0.004 : 0;
+    }
+    // Yağmur yağmaya devam etsin
+    if (this.rainPosAttr) {
+      const arr = this.rainPosAttr.array as Float32Array;
+      for (let i = 0; i < arr.length; i += 6) {
+        let ny = arr[i + 1] - dt * 11.5;
+        if (ny < 0.05) ny = 5.1;
+        arr[i + 1] = ny;
+        arr[i + 4] = ny + 0.36;
+      }
+      this.rainPosAttr.needsUpdate = true;
+    }
+    if (this.scene.environmentIntensity < 0.75) {
+      this.scene.environmentIntensity = THREE.MathUtils.lerp(this.scene.environmentIntensity, 0.75, Math.min(1, dt * 3));
+    }
+  }
+
   inExitZone(x: number, z: number): boolean {
     if (!canTriggerVictory(this.campaign)) return false;
     const e = this.exitZone;
@@ -4970,6 +5244,17 @@ export class Level {
     this.evacDoorLeftPivot = null;
     this.evacDoorRightPivot = null;
     this.evacVehicleBeaconMat = null;
+    this.evacVehicleRoot = null;
+    this.evacVehicleCollider = null;
+    this.evacWheels = [];
+    this.evacHeadlightMat = null;
+    this.evacHeadlight = null;
+    this.evacShutterMesh = null;
+    this.evacShutterCollider = null;
+    this.evacExitLampMats = [];
+    this.evacRadioBtnMat = null;
+    this.evacRadioScreen?.texture.dispose();
+    this.evacRadioScreen = null;
     this.quietPanelLampMat = null;
     this.breachStatusScreen?.texture.dispose();
     this.breachStatusScreen = null;

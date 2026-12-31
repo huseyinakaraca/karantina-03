@@ -17,7 +17,7 @@ import { HUD, ScreenMode } from '../ui/HUD';
 import { Minimap } from '../ui/Minimap';
 import { PostFX } from './PostFX';
 import {
-  applyGraphicsPreset, CHECKPOINT_KEY, CheckpointId, CheckpointSave, FpsLimit, GraphicsProfile, loadCheckpoint, PLAYTEST_CHECKPOINT_KEY, loadSettings, saveCheckpoint, saveSettings, Settings,
+  applyGraphicsPreset, CHECKPOINT_KEY, CheckpointId, CheckpointSave, clearCheckpoint, FpsLimit, GraphicsProfile, loadCheckpoint, PLAYTEST_CHECKPOINT_KEY, loadSettings, saveCheckpoint, saveSettings, Settings,
 } from '../save/Save';
 import { isPlaytestSearch, PlaytestTracker } from '../save/Playtest';
 import { Infected, WorldCtx } from '../enemies/Infected';
@@ -103,6 +103,10 @@ export class Game {
   };
   private raf = 0;
   private shotBlockSprint = 0;
+  private cinT = 0;
+  private cinFinished = false;
+  private cinSummary = '';
+  private cinVec = new THREE.Vector3();
 
   constructor(private canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.settings = loadSettings();
@@ -391,6 +395,9 @@ export class Game {
           this.hud.toast('Bakım geçidi sessizce açıldı — alarm tetiklenmedi.', 3.6);
         }
       },
+      onStartEvacCinematic: () => {
+        this.startEvacCinematic();
+      },
       onCheckpointReached: (cpId) => {
         this.saveCurrentCheckpoint(cpId);
       },
@@ -656,7 +663,11 @@ export class Game {
         inf.root.rotation.y = es.yaw;
       }
     }
-    this.player.reset(cp.player.x, cp.player.z, cp.player.yaw, this.settings.fov);
+    const safePos =
+      this.level instanceof Level
+        ? this.level.clampPlayerToWalkable(cp.player.x, cp.player.z)
+        : { x: cp.player.x, z: cp.player.z };
+    this.player.reset(safePos.x, safePos.z, cp.player.yaw, this.settings.fov);
     this.player.hp = cp.player.hp;
     this.player.armor = cp.player.armor;
     this.player.stamina = cp.player.stamina;
@@ -790,6 +801,8 @@ export class Game {
   }
 
   startGame(arena = false): void {
+    this.cinT = 0;
+    this.cinFinished = false;
     this.mode = 'playing';
     this.lockWanted = true;
     this.lockRequestedAt = performance.now();
@@ -880,6 +893,8 @@ export class Game {
   }
 
   restartGame(): void {
+    this.cinT = 0;
+    this.cinFinished = false;
     this.mode = 'playing';
     this.lockWanted = true;
     this.lockRequestedAt = performance.now();
@@ -901,6 +916,8 @@ export class Game {
   }
 
   goToMenu(): void {
+    this.cinT = 0;
+    this.cinFinished = false;
     this.audio.stopAmbient();
     this.buildWorld(false);
     this.clearPendingShot();
@@ -911,6 +928,43 @@ export class Game {
     this.lockRequestedAt = 0;
     this.input.unlock();
     this.hud.setMode('menu');
+    this.syncCheckpointButtons();
+  }
+
+  private startEvacCinematic(): void {
+    if (this.mode === 'cinematic' || this.cinFinished || !(this.level instanceof Level)) return;
+    this.mode = 'cinematic';
+    this.cinT = 0;
+    this.cinFinished = false;
+    this.cinSummary = getEndingSummary(this.level.campaign);
+    this.lockWanted = false;
+    this.lockRequestedAt = 0;
+    this.clearPendingShot();
+    this.input.clearAll();
+    this.input.unlock();
+    this.weaponView.root.visible = false;
+    this.weaponView.setLightsActive(false);
+    this.flashlight.intensity = 0;
+    this.minimap.setVisible(false);
+    this.audio.evacEngine();
+    this.hud.setMode('cinematic');
+    this.hud.updateCinematic(0, 0, this.cinSummary, true);
+  }
+
+  private finishEvacCinematic(): void {
+    if (this.cinFinished) return;
+    this.cinFinished = true;
+    if (this.level instanceof Level) {
+      this.level.campaign.evacBoarded = true;
+    }
+    if (this.isPlaytest) this.playtest.recordVictory();
+    if (this.settings.bestTime === null || this.elapsed < this.settings.bestTime) {
+      this.settings.bestTime = this.elapsed;
+      saveSettings(this.settings);
+    }
+    // Bitmiş sinematiğe "Devam Et" ile geri dönülmesini önle
+    clearCheckpoint(undefined, this.checkpointKey());
+    this.goToMenu();
   }
 
   private fireShot(): void {
@@ -1282,7 +1336,8 @@ export class Game {
     this.audio.setListener({ x: this.player.x, y: this.player.eyeY, z: this.player.z }, fwd);
     this.audio.tick(dt, { x: this.player.x, y: this.player.eyeY, z: this.player.z }, this.player.hp / this.player.maxHp);
 
-    if (this.player.alive && this.level.inExitZone(this.player.x, this.player.z)) {
+      // Zaten sinematikteyken hasar/ölüm/pause tetiklenmesin
+      if (this.mode === 'playing' && this.player.alive && this.level.inExitZone(this.player.x, this.player.z)) {
       if (this.isPlaytest) this.playtest.recordVictory();
       this.mode = 'victory';
       this.lockWanted = false;
@@ -1460,6 +1515,45 @@ export class Game {
       this.camera.lookAt(-0.4, 1.35, -7.2);
       this.level.update(dt, this.time, []);
       this.level.infected.forEach((inf) => inf.update(dt, this.makeWorldCtx(), this.level.infected));
+    } else if (this.mode === 'cinematic' && this.level instanceof Level) {
+      if (this.input.hit('Space')) {
+        this.finishEvacCinematic();
+        this.input.endFrame();
+        return;
+      }
+      this.cinT += dt;
+      const t = this.cinT;
+      this.level.updateEvacCinematic(t, dt);
+      const vp = this.level.getEvacVehiclePos(this.cinVec);
+      if (t < 2.0) {
+        const u = Math.min(1, t / 2.0);
+        this.camera.position.set(
+          THREE.MathUtils.lerp(0.2, -0.9, u),
+          THREE.MathUtils.lerp(1.55, 1.85, u),
+          THREE.MathUtils.lerp(-53.2, -52.2, u),
+        );
+        this.camera.lookAt(vp.x, 1.35, vp.z);
+      } else if (t < 5.0) {
+        const u = Math.min(1, (t - 2.0) / 3.0);
+        const e = u * u * (3 - 2 * u);
+        this.camera.position.set(
+          THREE.MathUtils.lerp(-0.9, -0.4, e),
+          THREE.MathUtils.lerp(1.85, 2.38, e),
+          THREE.MathUtils.lerp(-52.2, -50.2, e),
+        );
+        this.camera.lookAt(vp.x + 1.0, 1.35, vp.z);
+      } else {
+        this.camera.position.set(0.2, 2.48, -50.4);
+        this.camera.lookAt(vp.x + 0.8, 1.35, vp.z);
+      }
+      const fade = t < 8.8 ? 0 : Math.min(1, (t - 8.8) / 1.4);
+      const cardOp = t < 9.5 ? 0 : Math.min(1, (t - 9.5) / 0.9);
+      this.hud.updateCinematic(fade, cardOp, this.cinSummary, t < 11.2);
+      if (t >= 12.2) {
+        this.finishEvacCinematic();
+        this.input.endFrame();
+        return;
+      }
     } else if (this.mode === 'playing') {
       this.weaponView.root.visible = true;
       this.weaponView.setLightsActive(true);

@@ -18,6 +18,8 @@ export interface DoorOptions {
   powered?: boolean;
   /** Özel merkezi durum göstergesi kullanılan kapılarda varsayılan yan lambayı gizler. */
   hideLamp?: boolean;
+  /** Yatay orta takviye kirişinin yerel Y yüksekliği (varsayılan: 0.02). */
+  midBarY?: number;
 }
 
 /** Yukarı kayan kapı. Çarpışma kutusu yeterince açıldığında devre dışı kalır. */
@@ -73,7 +75,7 @@ export class Door {
 
     // Yatay takviye kirişi + iki dikey kenar çıtası + kol (tümü panel ile birlikte hareket eder)
     const bar = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.036 : w * 0.88, 0.09, opts.normal === 'x' ? w * 0.88 : t + 0.036), this.trimMat);
-    bar.position.y = 0.02; this.panel.add(bar);
+    bar.position.y = opts.midBarY ?? 0.02; this.panel.add(bar);
     const topRib = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.024 : w * 0.92, 0.06, opts.normal === 'x' ? w * 0.92 : t + 0.024), this.trimMat);
     topRib.position.y = h / 2 - 0.18; this.panel.add(topRib);
     for (const side of [-1, 1]) {

@@ -4,11 +4,12 @@ import { AudioEngine } from '../audio/Audio';
 import { Input } from './Input';
 import { Player } from '../player/Player';
 import { WeaponManager } from '../weapons/WeaponManager';
+import type { WeaponId } from '../weapons/Weapon';
 import { WeaponView } from '../weapons/WeaponView';
 import { getLoadedWeaponGlbCount, isWeaponGlbLoaded, preloadAllWeaponGlbs } from '../weapons/WeaponGlbLoader';
 import { getLoadedGeneratorPropCount, preloadGeneratorProps } from '../world/GeneratorPropsLoader';
 import { RecoilSystem } from '../weapons/Recoil';
-import { Level, LevelEvents } from '../world/Level';
+import { Interactable, Level, LevelEvents } from '../world/Level';
 import { TestArena } from '../world/TestArena';
 import { LookdevEvac } from '../world/LookdevEvac';
 import { HUD, ScreenMode } from '../ui/HUD';
@@ -85,6 +86,20 @@ export class Game {
   private activeSpikeUntil = 0;
   private lastInteractionEvent: { name: string; peakMs: number } | null = null;
   private lockWanted = false;
+  private lockRequestedAt = 0;
+  private pendingShotTimer = 0;
+  private pendingShotWeaponId: WeaponId | null = null;
+  private displayedInteractable: Interactable | null = null;
+  private inputStats = {
+    ePressed: 0,
+    eTargetMatched: 0,
+    eCompleted: 0,
+    pistolClicks: 0,
+    pistolShots: 0,
+    pistolBufferedShots: 0,
+    pistolDropped: { switching: 0, cooldown: 0, reloading: 0, empty: 0, unlocked: 0 },
+    hitchesOver100ms: [] as { name: string; ms: number }[],
+  };
   private raf = 0;
   private shotBlockSprint = 0;
 
@@ -116,10 +131,13 @@ export class Game {
       if (locked) {
         // Zafer, ölüm veya menü ekranındayken geç gelen kilit hemen bırakılır
         if (this.mode !== 'playing') {
+          this.clearPendingShot();
           this.input.clearAll();
           this.input.unlock();
           return;
         }
+        this.lockRequestedAt = 0;
+        this.clearPendingShot();
         this.hud.setLockRetryPrompt(false);
         this.input.clearAll();
       } else if (this.mode === 'playing' && this.lockWanted) {
@@ -132,6 +150,7 @@ export class Game {
       }
     };
     this.input.onFocusLoss = () => {
+      this.clearPendingShot();
       if (this.mode === 'playing') {
         this.pauseGame(false);
       }
@@ -635,9 +654,12 @@ export class Game {
       this.playtest.resumeOrLoadSession(this.settings.graphics, ch);
     }
 
+    this.clearPendingShot();
+    this.displayedInteractable = null;
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = fromUserClick;
+    this.lockRequestedAt = fromUserClick ? performance.now() : 0;
     this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
     this.hud.toast('Son kayıt yüklendi.', 2.2);
@@ -724,9 +746,12 @@ export class Game {
     if (this.isPlaytest && !arena) {
       this.playtest.startNewSession(this.settings.graphics);
     }
+    this.clearPendingShot();
+    this.displayedInteractable = null;
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
+    this.lockRequestedAt = performance.now();
     this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
   }
@@ -734,27 +759,38 @@ export class Game {
   resumeGame(): void {
     this.input.lock();
     this.audio.resume();
+    this.clearPendingShot();
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
+    this.lockRequestedAt = performance.now();
     this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
   }
 
   pauseGame(lockFailed = false): void {
     if (this.isPlaytest) this.playtest.persist(true);
+    this.clearPendingShot();
     this.input.clearAll();
     this.mode = 'paused';
     this.lockWanted = false;
+    this.lockRequestedAt = 0;
     this.input.unlock();
     this.hud.setLockRetryPrompt(lockFailed);
     this.hud.setMode('paused');
+  }
+
+  private clearPendingShot(): void {
+    this.pendingShotTimer = 0;
+    this.pendingShotWeaponId = null;
   }
 
   private openDataCenterTerminal(): void {
     if (!(this.level instanceof Level)) return;
     this.mode = 'terminal';
     this.lockWanted = false;
+    this.lockRequestedAt = 0;
+    this.clearPendingShot();
     this.input.clearAll();
     this.input.unlock();
     this.audio.beep(true);
@@ -778,9 +814,11 @@ export class Game {
   private closeDataCenterTerminal(): void {
     if (this.mode !== 'terminal') return;
     this.input.lock();
+    this.clearPendingShot();
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
+    this.lockRequestedAt = performance.now();
     this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
   }
@@ -795,9 +833,12 @@ export class Game {
     if (this.isPlaytest && !this.isArena) {
       this.playtest.startNewSession(this.settings.graphics);
     }
+    this.clearPendingShot();
+    this.displayedInteractable = null;
     this.input.clearAll();
     this.mode = 'playing';
     this.lockWanted = true;
+    this.lockRequestedAt = performance.now();
     this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
     this.hud.toast('Görev yeniden başlatıldı.', 2.2);
@@ -806,9 +847,12 @@ export class Game {
   goToMenu(): void {
     this.audio.stopAmbient();
     this.buildWorld(false);
+    this.clearPendingShot();
+    this.displayedInteractable = null;
     this.input.clearAll();
     this.mode = 'menu';
     this.lockWanted = false;
+    this.lockRequestedAt = 0;
     this.input.unlock();
     this.hud.setMode('menu');
   }
@@ -917,6 +961,8 @@ export class Game {
           if (this.isPlaytest) this.playtest.recordDeath();
           this.mode = 'dead';
           this.lockWanted = false;
+          this.lockRequestedAt = 0;
+          this.clearPendingShot();
           this.input.clearAll();
           this.input.unlock();
           this.hud.showStats('dead', this.elapsed, this.kills, this.level.infected.length, this.settings.bestTime);
@@ -948,34 +994,68 @@ export class Game {
     };
   }
 
+  private isInteractableValid(it: Interactable | null): it is Interactable {
+    if (!it || !it.enabled || it.used) return false;
+    const ox = this.player.x;
+    const oy = this.player.eyeY;
+    const oz = this.player.z;
+    const d = Math.hypot(it.pos.x - ox, it.pos.z - oz);
+    if (d > it.radius) return false;
+    const dx = it.pos.x - ox;
+    const dy = it.pos.y - oy;
+    const dz = it.pos.z - oz;
+    const len = Math.hypot(dx, dy, dz);
+    if (len > 0.25) {
+      const hit = this.level.world.raycast(
+        ox, oy, oz,
+        dx / len, dy / len, dz / len,
+        len - 0.22,
+        ['wall', 'door', 'glass'],
+      );
+      if (hit) return false;
+    }
+    return true;
+  }
+
   private findNearestInteractable() {
     let best: typeof this.level.interactables[number] | null = null;
     let bestD = Infinity;
     const ox = this.player.x;
-    const oy = this.player.eyeY;
     const oz = this.player.z;
     for (const it of this.level.interactables) {
-      if (!it.enabled || it.used) continue;
+      if (!this.isInteractableValid(it)) continue;
       const d = Math.hypot(it.pos.x - ox, it.pos.z - oz);
-      if (d <= it.radius && d < bestD) {
-        // Duvar veya kapalı kapı arkasından etkileşimi engelle (görüş hattı kontrolü)
-        const dx = it.pos.x - ox;
-        const dy = it.pos.y - oy;
-        const dz = it.pos.z - oz;
-        const len = Math.hypot(dx, dy, dz);
-        if (len > 0.25) {
-          const hit = this.level.world.raycast(
-            ox, oy, oz,
-            dx / len, dy / len, dz / len,
-            len - 0.22,
-            ['wall', 'door', 'glass'],
-          );
-          if (hit) continue;
-        }
+      if (d < bestD) {
         best = it; bestD = d;
       }
     }
     return best;
+  }
+
+  private dispatchWeaponEvents(events: ReturnType<WeaponManager['update']>, fromBuffer = false): void {
+    for (const { id, event } of events) {
+      if (event === 'shot') {
+        if (id === 'pistol') {
+          this.inputStats.pistolShots++;
+          if (fromBuffer) this.inputStats.pistolBufferedShots++;
+        }
+        this.audio.shotWeapon(id);
+        this.weaponView.onShot(id, this.camera);
+        this.fireShot();
+        this.recoil.kick(id, this.player.ads || this.forceAds);
+      } else if (event === 'dry') this.audio.dry();
+      else if (event === 'magOut') this.audio.magOut();
+      else if (event === 'magIn') this.audio.magIn();
+      else if (event === 'slideRelease') this.audio.slide();
+      else if (event === 'shellIn') this.audio.shellIn();
+      else if (event === 'pump') {
+        this.audio.pump();
+        this.weaponView.triggerPump();
+      } else if (event === 'switchDone') {
+        this.audio.weaponSwitch();
+        this.weaponView.setActive(id);
+      }
+    }
   }
 
   private stepFixed(dt: number): void {
@@ -997,52 +1077,88 @@ export class Game {
       { blockSprint: this.shotBlockSprint > 0 || this.weapons.switching, adsFovDelta: activeSpec.adsFovDelta },
     );
 
-    // Etkileşim
-    const near = this.findNearestInteractable();
+    // Etkileşim: HUD'da gösterilen hedef hâlâ geçerliyse öncelikle onu kullan
     if (this.input.hit('KeyE')) {
+      this.inputStats.ePressed++;
+      const matchedDisplayed = this.isInteractableValid(this.displayedInteractable);
+      const near = matchedDisplayed ? this.displayedInteractable : this.findNearestInteractable();
       if (near) {
+        if (matchedDisplayed) this.inputStats.eTargetMatched++;
         this.beginInteractionSpike(near.id);
         near.used = true;
         const tUse = performance.now();
-        near.onUse();
+        try {
+          near.onUse();
+          if (near.used) this.inputStats.eCompleted++;
+        } catch (err) {
+          near.used = false;
+          console.error('Etkileşim hatası:', near.id, err);
+        }
         this.lastOnUseMs = performance.now() - tUse;
+        this.displayedInteractable = this.findNearestInteractable();
       } else if (this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6) {
         this.audio.denied();
         this.hud.toast('Kapı kilitli! Önce jeneratörü çalıştır.', 2.6);
       }
     }
 
-    // Silah geçişi: 1–4 tuşları ve fare tekerleği
+    // Silah geçişi: 1–4 tuşları ve fare tekerleği (bekleyen atış iptal edilir)
     if (this.player.alive) {
-      if (this.input.hit('Digit1')) this.weapons.select(0);
-      else if (this.input.hit('Digit2')) this.weapons.select(1);
-      else if (this.input.hit('Digit3')) this.weapons.select(2);
-      else if (this.input.hit('Digit4')) this.weapons.select(3);
-      else if (this.input.wheelDelta !== 0) this.weapons.cycle(this.input.wheelDelta);
+      let switched = false;
+      if (this.input.hit('Digit1')) switched = this.weapons.select(0);
+      else if (this.input.hit('Digit2')) switched = this.weapons.select(1);
+      else if (this.input.hit('Digit3')) switched = this.weapons.select(2);
+      else if (this.input.hit('Digit4')) switched = this.weapons.select(3);
+      else if (this.input.wheelDelta !== 0) switched = this.weapons.cycle(this.input.wheelDelta);
+      if (switched) this.clearPendingShot();
 
-      const wantFire = this.input.isLocked && (activeSpec.auto ? this.input.mouseDown(0) : this.input.mouseHit(0));
-      if (wantFire) this.weapons.tryFire();
+      if (activeSpec.auto) {
+        if (this.input.isLocked && this.input.mouseDown(0)) this.weapons.tryFire();
+      } else if (this.input.mouseHit(0)) {
+        const isPistol = activeSpec.id === 'pistol';
+        if (!this.input.isLocked) {
+          if (isPistol) this.inputStats.pistolDropped.unlocked++;
+        } else {
+          if (isPistol) this.inputStats.pistolClicks++;
+          const fired = this.weapons.tryFire();
+          if (!fired) {
+            const w = this.weapons.active;
+            if (this.weapons.switching) {
+              if (isPistol) this.inputStats.pistolDropped.switching++;
+            } else if (w.mag <= 0 && !w.reloading) {
+              if (isPistol) this.inputStats.pistolDropped.empty++;
+            } else if (w.cooldown > 0 || w.reloading) {
+              // Atış aralığı veya şarjör değişimi bitmeden <=100 ms önce gelen tek tıklamayı tamponla
+              this.pendingShotTimer = 0.10;
+              this.pendingShotWeaponId = activeSpec.id;
+              if (isPistol) {
+                if (w.reloading) this.inputStats.pistolDropped.reloading++;
+                else this.inputStats.pistolDropped.cooldown++;
+              }
+            }
+          }
+        }
+      }
       if (this.input.hit('KeyR')) this.weapons.tryReload();
     }
 
     const events = this.weapons.update(dt);
-    for (const { id, event } of events) {
-      if (event === 'shot') {
-        this.audio.shotWeapon(id);
-        this.weaponView.onShot(id, this.camera);
-        this.fireShot();
-        this.recoil.kick(id, this.player.ads || this.forceAds);
-      } else if (event === 'dry') this.audio.dry();
-      else if (event === 'magOut') this.audio.magOut();
-      else if (event === 'magIn') this.audio.magIn();
-      else if (event === 'slideRelease') this.audio.slide();
-      else if (event === 'shellIn') this.audio.shellIn();
-      else if (event === 'pump') {
-        this.audio.pump();
-        this.weaponView.triggerPump();
-      } else if (event === 'switchDone') {
-        this.audio.weaponSwitch();
-        this.weaponView.setActive(id);
+    this.dispatchWeaponEvents(events, false);
+
+    // Bekleyen tek yarı-otomatik atış (100 ms penceresi; basılı tutmayla tetiklenmez)
+    if (this.pendingShotTimer > 0) {
+      this.pendingShotTimer = Math.max(0, this.pendingShotTimer - dt);
+      if (
+        !this.input.isLocked ||
+        !this.player.alive ||
+        this.weapons.switching ||
+        this.weapons.active.spec.id !== this.pendingShotWeaponId
+      ) {
+        this.clearPendingShot();
+      } else if (this.weapons.tryFire()) {
+        const bufEvents = this.weapons.update(0.0001);
+        this.dispatchWeaponEvents(bufEvents, true);
+        this.clearPendingShot();
       }
     }
 
@@ -1072,6 +1188,8 @@ export class Game {
       if (this.isPlaytest) this.playtest.recordVictory();
       this.mode = 'victory';
       this.lockWanted = false;
+      this.lockRequestedAt = 0;
+      this.clearPendingShot();
       this.input.clearAll();
       this.input.unlock();
       let extra: { logsFound?: number; routeLabel?: string; decisionLabel?: string } | undefined;
@@ -1137,12 +1255,19 @@ export class Game {
       for (const s of this.recentFrameSamples) if (s.ms > mx) mx = s.ms;
       this.worst10sMs = mx;
 
-      // Etkileşim pik takibi (1.5 sn pencere)
+      // Etkileşim pik takibi (1.5 sn pencere) ve >100 ms donma günlüğü
       if (this.time <= this.activeSpikeUntil && this.activeSpikeName) {
         if (rawMs > this.activeSpikePeakMs) {
           this.activeSpikePeakMs = rawMs;
           this.lastInteractionEvent = { name: this.activeSpikeName, peakMs: rawMs };
         }
+      }
+      if (rawMs > 100) {
+        this.inputStats.hitchesOver100ms.push({
+          name: this.time <= this.activeSpikeUntil && this.activeSpikeName ? this.activeSpikeName : 'oynanis',
+          ms: Number(rawMs.toFixed(1)),
+        });
+        if (this.inputStats.hitchesOver100ms.length > 32) this.inputStats.hitchesOver100ms.shift();
       }
 
       // Otomatik çözünürlük (yalnızca oynanışta, sürekli yük altında kademeli tepki)
@@ -1208,8 +1333,18 @@ export class Game {
     }
     if (this.input.hit('Escape')) {
       if (this.mode === 'playing') this.pauseGame();
-      else if (this.mode === 'paused') this.resumeGame();
       else if (this.mode === 'terminal') this.closeDataCenterTerminal();
+    }
+
+    // Tarayıcı Pointer Lock'ı sessizce reddettiyse veya odak kaybolduysa kilitsiz oynanışta kalma
+    if (
+      this.mode === 'playing' &&
+      this.lockWanted &&
+      !this.input.isLocked &&
+      this.lockRequestedAt > 0 &&
+      performance.now() - this.lockRequestedAt > 400
+    ) {
+      this.pauseGame(true);
     }
 
     if (this.mode === 'loading' || !this.level) {
@@ -1238,6 +1373,7 @@ export class Game {
       const tSim = performance.now();
       while (this.acc >= FIXED_DT && this.mode === 'playing') {
         this.stepFixed(FIXED_DT);
+        this.input.endSimStep();
         this.acc -= FIXED_DT;
       }
       this.lastSimCpuMs = performance.now() - tSim;
@@ -1271,6 +1407,7 @@ export class Game {
       });
 
       const near = this.findNearestInteractable();
+      this.displayedInteractable = near;
       const lockedPrompt = !near && this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6
         ? '[Kilitli] Güvenlik Kapısı — Güç Gerekli'
         : null;
@@ -1305,7 +1442,11 @@ export class Game {
       this.renderer.render(this.level.scene, this.camera);
     }
     this.lastRenderCpuMs = performance.now() - tRen;
-    this.input.endFrame();
+    if (this.mode === 'playing') {
+      this.input.endRenderFrame();
+    } else {
+      this.input.endFrame();
+    }
   }
 
   /** Otomatik tarayıcı testi için salt-okunur tanılama arabirimi. */
@@ -1501,6 +1642,24 @@ export class Game {
         this.player.body.z = sp[1];
         this.player.yaw = sp[2];
         return true;
+      },
+      getInputStats: () => ({
+        ...this.inputStats,
+        pistolDropped: { ...this.inputStats.pistolDropped },
+        hitchesOver100ms: [...this.inputStats.hitchesOver100ms],
+        pendingShotActive: this.pendingShotTimer > 0,
+      }),
+      resetInputStats: () => {
+        this.inputStats = {
+          ePressed: 0,
+          eTargetMatched: 0,
+          eCompleted: 0,
+          pistolClicks: 0,
+          pistolShots: 0,
+          pistolBufferedShots: 0,
+          pistolDropped: { switching: 0, cooldown: 0, reloading: 0, empty: 0, unlocked: 0 },
+          hitchesOver100ms: [],
+        };
       },
       fire: () => {
         const ok = this.weapons.tryFire();

@@ -2,6 +2,12 @@
 
 Bu dosyada **SEKTÖR-7** projesinde kullanılan tüm harici ve prosedürel varlıklar, kaynak bağlantıları, üreticiler, lisans koşulları, yapılan değişiklikler ve dağıtım hakları belgelenmiştir. Özgün kaynak kodu [MIT Lisansı](LICENSE) altındadır; harici varlıklar aşağıdaki kendi lisanslarını korur.
 
+## Harici HDRI Ortam Haritası (Poly Haven — CC0 1.0 Universal)
+
+| Varlık | Kaynak Bağlantısı | Üretici(ler) | Lisans | Kullanılan Dosya | Değişiklikler | Ticari Kullanım & GitHub Yeniden Dağıtım İzni |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Dikhololo Night** (`dikhololo_night`) | https://polyhaven.com/a/dikhololo_night | Greg Zaal (Poly Haven) | [CC0 1.0 Universal (Public Domain)](https://creativecommons.org/publicdomain/zero/1.0/) | `public/env/sektor7_night_1k.hdr` (1K HDR, ~1.66 MB) | `RGBELoader` + `PMREMGenerator` ile tüm sahneye global `scene.environment` olarak bağlandı (iç mekân `0.35`, dış yağmurlu rampa `0.75`). | **Evet.** CC0 kapsamında atıf zorunluluğu olmaksızın ticari/kişisel kullanım, değiştirme ve açık GitHub depolarında yeniden dağıtım serbesttir. |
+
 ## Harici Dokular (Poly Haven — CC0 1.0 Universal)
 
 | Varlık | Kaynak Bağlantısı | Üretici(ler) | Lisans | Kullanılan Dosyalar | Değişiklikler | Ticari Kullanım & GitHub Yeniden Dağıtım İzni |
@@ -45,3 +51,6 @@ Bu dosyada **SEKTÖR-7** projesinde kullanılan tüm harici ve prosedürel varl�
 
 - Projede **hiçbir ücretli işlem yapılmamıştır**.
 - **Higgsfield** veya başka bir ücretli üretken medya platformu kullanılmamıştır.
+
+## SEKTÖR-7 — Özgün Blender modelleri
+Proje için üretilen dört V2 silah modeli (public/models/fps/s7-*-v2.glb) ve jeneratör odasının 12 parçası (public/models/generator/, 01–12) GLB olarak kullanıcıya sunulur.

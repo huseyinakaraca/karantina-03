@@ -81,3 +81,6 @@ src/
 ## Lisans ve Varlıklar
 - **Özgün kaynak kodu:** [MIT Lisansı](LICENSE) kapsamında yayımlanmıştır.
 - **Harici varlıklar:** Kendi lisanslarını korur (**CC0 1.0** Poly Haven dokuları ve **CC BY 4.0** Polyfork enfekte GLB modeli). Tüm kaynak bağlantıları, üreticiler, yapılan değişiklikler ve dağıtım izinleri [ASSETS.md](ASSETS.md) dosyasında belgelenmiştir.
+
+### Grafik geçişi
+Dört V2 silah modeli, jeneratör odasının 12 parçası ve mini harita eklendi. Görüntü efektleri açıkken F3 çizim sayaçları yalnızca son geçişi gösterebilir.

@@ -76,3 +76,8 @@ Bu belge, **SEKTÖR-7** projesinin 5 aşamalı geliştirme planını, tamamlanma
   - [ ] `v1.0.0` etiketi, GitHub Release ve portföy sunum görselleri *(kullanıcı onayına bağlı)*.
 - **Tamamlanma ölçütü:** Bağımsız oyuncu testinden geçen, canlı bağlantıda sorunsuz çalışan, lisansları doğrulanmış `v1.0.0` sürümünün kullanıcı onayıyla yayımlanması.
 - **Doğrulama durumu:** Beklemede (4. aşama ve kullanıcı onayı sonrası).
+
+### Grafik geçişi
+- [x] V2 silahlar, jeneratör modelleri, mini harita ve görüntü efektleri
+- [ ] Sıradaki iş: PostFX açıkken F3 sayaçlarını tüm kareyi kapsayacak şekilde düzelt.
+- [ ] Tahliye bildirimi, yük kasası çarpışması ve sol kol kontrastını kontrol et.

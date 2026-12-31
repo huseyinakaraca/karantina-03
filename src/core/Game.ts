@@ -5,12 +5,15 @@ import { Input } from './Input';
 import { Player } from '../player/Player';
 import { WeaponManager } from '../weapons/WeaponManager';
 import { WeaponView } from '../weapons/WeaponView';
-import { isShotgunGlbLoaded, preloadShotgunGlb } from '../weapons/ShotgunGlbLoader';
+import { getLoadedWeaponGlbCount, isWeaponGlbLoaded, preloadAllWeaponGlbs } from '../weapons/WeaponGlbLoader';
+import { getLoadedGeneratorPropCount, preloadGeneratorProps } from '../world/GeneratorPropsLoader';
 import { RecoilSystem } from '../weapons/Recoil';
 import { Level, LevelEvents } from '../world/Level';
 import { TestArena } from '../world/TestArena';
 import { LookdevEvac } from '../world/LookdevEvac';
 import { HUD, ScreenMode } from '../ui/HUD';
+import { Minimap } from '../ui/Minimap';
+import { PostFX } from './PostFX';
 import {
   applyGraphicsPreset, CHECKPOINT_KEY, CheckpointId, CheckpointSave, FpsLimit, GraphicsProfile, loadCheckpoint, PLAYTEST_CHECKPOINT_KEY, loadSettings, saveCheckpoint, saveSettings, Settings,
 } from '../save/Save';
@@ -30,6 +33,7 @@ type ActiveWorld = Level | TestArena | LookdevEvac;
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
+  private postFx: PostFX;
   private rendererName = 'unknown';
   private camera: THREE.PerspectiveCamera;
   private mats!: Materials;
@@ -39,6 +43,7 @@ export class Game {
   private hud: HUD;
   private level!: ActiveWorld;
   private isArena = false;
+  private minimap: Minimap;
   private isLookdev = false;
   private isPlaytest = false;
   private playtest = new PlaytestTracker();
@@ -86,6 +91,7 @@ export class Game {
   constructor(private canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.settings = loadSettings();
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.postFx = new PostFX(this.renderer);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -134,6 +140,7 @@ export class Game {
     const qs = new URLSearchParams(window.location.search);
     this.isPlaytest = isPlaytestSearch(window.location.search);
 
+    this.minimap = new Minimap(uiRoot);
     this.hud = new HUD(uiRoot, this.settings, {
       playtestMode: this.isPlaytest,
       onStart: () => this.startGame(false),
@@ -193,6 +200,12 @@ export class Game {
     const tTex = performance.now();
     this.mats = await Materials.createAsync(maxAniso, yieldFrame);
     this.mats.applyWeaponEnvMap(this.renderer);
+    void this.mats.loadSceneEnvironment(this.renderer, (env) => {
+      if (this.level) {
+        this.level.scene.environment = env;
+        this.level.scene.environmentIntensity = this.isLookdev ? 0.75 : 0.35;
+      }
+    });
     this.loadTimings.texturesMs = Math.round(performance.now() - tTex);
 
     this.hud.setLoadingStage('Tesis hazırlanıyor...');
@@ -206,12 +219,16 @@ export class Game {
     await yieldFrame();
 
     const tGlb = performance.now();
-    const [glbOk, sgGlbOk] = await Promise.all([
+    const [glbOk, wpnGlbStatus, genPropCount] = await Promise.all([
       preloadInfectedModel('./models/infected.glb'),
-      preloadShotgunGlb('./models/fps/s7-shotgun.glb'),
+      preloadAllWeaponGlbs(),
+      preloadGeneratorProps(),
     ]);
     if (glbOk && this.level) this.level.attachGlbToAll();
-    if (sgGlbOk && this.weaponView) this.weaponView.attachShotgunGlb();
+    if (genPropCount > 0 && this.level instanceof Level) this.level.attachGeneratorProps();
+    if (Object.values(wpnGlbStatus).some(Boolean) && this.weaponView) {
+      this.weaponView.attachWeaponGlbs();
+    }
     this.loadTimings.glbMs = Math.round(performance.now() - tGlb);
 
     this.hud.setLoadingStage('Işıklar hazırlanıyor...');
@@ -373,7 +390,13 @@ export class Game {
       this.objective = 'Güvenlik terminalini incele';
     }
 
+    if (this.mats.sceneEnvMap) {
+      this.level.scene.environment = this.mats.sceneEnvMap;
+      this.level.scene.environmentIntensity = this.isLookdev ? 0.75 : 0.35;
+    }
+
     this.level.attachGlbToAll();
+    this.minimap.setLevel(this.level as any);
     // Ana senaryoda yalnızca tabanca açık; test alanı ve lookdev'de pompalı dahil erişim açık
     this.weapons.reset(this.isArena || this.isLookdev);
     if (this.isLookdev) {
@@ -386,8 +409,8 @@ export class Game {
     this.weaponView.setActive(this.weapons.active.spec.id);
 
     // El feneri: kameraya yakın, yumuşak penumbra ve normalBias ile 1m'de sert yüz gölgesi/yanak patlaması önlenir
-    this.flashlight = new THREE.SpotLight(0xfff0d4, this.isArena ? 6.2 : 11.2, 26, Math.PI * 0.25, 0.80, 1.45);
-    this.flashlight.position.set(0.04, -0.03, -0.15);
+    this.flashlight = new THREE.SpotLight(0xfff0d4, this.isArena ? 6.2 : 11.2, 26, Math.PI * 0.21, 0.80, 1.45);
+    this.flashlight.position.set(0.02, 0.08, -0.32);
     this.flashlight.castShadow = this.settings.shadows;
     this.flashlight.shadow.mapSize.set(1024, 1024);
     this.flashlight.shadow.bias = -0.0004;
@@ -454,7 +477,13 @@ export class Game {
     const effScale = s.effectsQuality === 'low' ? 0.35 : s.effectsQuality === 'high' ? 1.0 : 0.7;
     this.weaponView?.setEffectScale(effScale);
     if (this.level instanceof Level) {
-      this.level.applyEffectsQuality(s.effectsQuality);
+      this.level.applyEffectsQuality(s.effectsQuality, shadowsOn);
+    } else if (this.level instanceof LookdevEvac) {
+      this.level.setDaylightShadows(shadowsOn);
+    }
+    if (this.level) {
+      this.postFx.configure(this.level.scene, this.camera, s.graphics, s.effectsQuality);
+      this.postFx.setSize(window.innerWidth, window.innerHeight);
     }
   }
 
@@ -484,6 +513,7 @@ export class Game {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.postFx.setSize(w, h);
   }
 
   private checkpointKey(): string {
@@ -1213,6 +1243,7 @@ export class Game {
       this.lastSimCpuMs = performance.now() - tSim;
       if (this.mode !== 'playing') {
         this.acc = 0;
+        this.minimap.setVisible(false);
         const tRen = performance.now();
         this.renderer.render(this.level.scene, this.camera);
         this.lastRenderCpuMs = performance.now() - tRen;
@@ -1244,6 +1275,7 @@ export class Game {
         ? '[Kilitli] Güvenlik Kapısı — Güç Gerekli'
         : null;
       const active = this.weapons.active;
+      this.minimap.update(dt, this.player.x, this.player.z, this.player.yaw, !this.isLookdev);
       this.hud.update(dt, {
         hp: this.player.hp,
         maxHp: this.player.maxHp,
@@ -1267,7 +1299,11 @@ export class Game {
     }
 
     const tRen = performance.now();
-    this.renderer.render(this.level.scene, this.camera);
+    if (this.postFx.enabled) {
+      this.postFx.render(dt);
+    } else {
+      this.renderer.render(this.level.scene, this.camera);
+    }
     this.lastRenderCpuMs = performance.now() - tRen;
     this.input.endFrame();
   }
@@ -1308,9 +1344,13 @@ export class Game {
           webgl2: this.renderer.capabilities.isWebGL2,
           rendererName: this.rendererName,
           graphicsProfile: this.settings.graphics,
+          postFxMode: this.postFx.activeMode,
+          hasEnvMap: Boolean(this.level.scene.environment),
           renderResolution: `${this.renderer.domElement.width}x${this.renderer.domElement.height}`,
           glbLoaded: isInfectedGlbLoaded(),
-          shotgunGlbLoaded: isShotgunGlbLoaded(),
+          weaponGlbsLoaded: getLoadedWeaponGlbCount(),
+          generatorPropsLoaded: getLoadedGeneratorPropCount(),
+          shotgunGlbLoaded: isWeaponGlbLoaded('shotgun'),
           shotgunGlbActive: this.weaponView?.isUsingShotgunGlb() ?? false,
           player: {
             x: Number(this.player.x.toFixed(2)),
@@ -1482,6 +1522,7 @@ export class Game {
   dispose(): void {
     cancelAnimationFrame(this.raf);
     this.audio.stopAmbient();
+    this.postFx.dispose();
     this.level.dispose();
     this.renderer.dispose();
   }

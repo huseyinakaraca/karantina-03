@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Materials, boxGeo, cylGeo } from '../assets/Materials';
-import { ScreenCanvas, signTexture, radialSpriteTexture, loadSvgIcon } from '../assets/ProceduralTextures';
+import { Materials, applyWallBreakupShader, boxGeo, cylGeo } from '../assets/Materials';
+import { DecalKind, ScreenCanvas, decalTexture, signTexture, radialSpriteTexture, loadSvgIcon } from '../assets/ProceduralTextures';
 import { CollisionWorld, ColliderTag } from '../physics/Colliders';
 import { NavGrid } from '../physics/Nav';
 import { Door } from './Door';
 import { Infected, InfectedType } from '../enemies/Infected';
+import { cloneGeneratorProp, isGeneratorPropsLoaded } from './GeneratorPropsLoader';
 
 export interface Interactable {
   id: string;
@@ -115,8 +116,14 @@ export class Level {
   private freightLampMat: THREE.MeshStandardMaterial | null = null;
   private ventScreen: ScreenCanvas | null = null;
   private westWaterMesh: THREE.Mesh | null = null;
+  private westWaterMat: THREE.ShaderMaterial | null = null;
   private westSparkLight: THREE.PointLight | null = null;
   private westHazardCooldown = 0;
+  private evacDaylight: THREE.DirectionalLight | null = null;
+  private lightCones: { mat: THREE.ShaderMaterial; vl: VirtualLamp; mesh: THREE.Mesh }[] = [];
+  private coneGeo: THREE.ConeGeometry | null = null;
+  private decalTexs = new Map<DecalKind, THREE.CanvasTexture>();
+  private decalMats = new Map<DecalKind, THREE.MeshStandardMaterial>();
   private breachEnemyIndices: number[] = [];
   private corridorEnemyIdx = -1;
   private labWallMat!: THREE.MeshStandardMaterial;
@@ -142,6 +149,16 @@ export class Level {
   private genScreen!: ScreenCanvas;
   private exitSignMat!: THREE.MeshStandardMaterial;
   private leverPivot!: THREE.Group;
+  private generatorPropRoots: THREE.Group[] = [];
+  private genPlaceholderGroup: THREE.Group | null = null;
+  private genGlbBeaconMats: THREE.MeshStandardMaterial[] = [];
+  private genGlbLever: THREE.Object3D | null = null;
+  private genGlbLeverRestRotX = 0;
+  private genScreenMesh: THREE.Mesh | null = null;
+  private spareFusePlaceholder: THREE.Object3D | null = null;
+  private spareFuseGlb: THREE.Object3D | null = null;
+  private genCircuitSignMesh: THREE.Mesh | null = null;
+  private genPropsAttached = false;
   private fluentIcons: { lockClosed: HTMLImageElement | null; lockOpen: HTMLImageElement | null; warning: HTMLImageElement | null } = {
     lockClosed: null, lockOpen: null, warning: null,
   };
@@ -199,6 +216,7 @@ export class Level {
       roughness: 0.72,
       metalness: 0.04,
     });
+    applyWallBreakupShader(this.labWallMat, 'lab');
     this.ownedMats.push(this.labWallMat);
 
     // Oda grupları
@@ -229,6 +247,7 @@ export class Level {
     this.buildZone = 'west'; this.buildWestMaintenanceShortcut();
     this.buildZone = 'datacenter'; this.buildDataCenter();
     this.buildZone = 'evac'; this.buildEvacuationArea();
+    this.buildArchitecturalPolish();
     this.flushStaticBatches();
     this.buildInfected();
 
@@ -308,7 +327,7 @@ export class Level {
     this.pushStaticGeo(geo, mat, false);
   }
 
-  private sign(x: number, y: number, z: number, ry: number, title: string, sub: string, bg: string, fg: string, w = 1.6, h = 0.45): void {
+  private sign(x: number, y: number, z: number, ry: number, title: string, sub: string, bg: string, fg: string, w = 1.6, h = 0.45): THREE.Mesh {
     const tex = signTexture(title, sub, { bg, fg, border: fg });
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.2, emissive: new THREE.Color(fg), emissiveMap: tex, emissiveIntensity: 0.25 });
     const pGeo = new THREE.BoxGeometry(w, h, 0.04);
@@ -323,6 +342,7 @@ export class Level {
     panel.position.set(x, y, z);
     panel.rotation.y = ry;
     (this.zoneGroups.get(this.buildZone) ?? this.scene).add(panel);
+    return panel;
   }
 
   private lamp(x: number, y: number, z: number, color: number, intensity: number, dist: number, flicker = false, _castShadow = false): { light: THREE.PointLight; mat: THREE.MeshStandardMaterial } {
@@ -369,6 +389,58 @@ export class Level {
       return origSetHex(hex, cs);
     };
     if (flicker) this.flickerLights.push({ light: proxy, base: intensity, seed: vl.seed, mat });
+
+    // Sahte volumetric ışık konisi (ucuz additive Fresnel shader)
+    if (!this.coneGeo) {
+      this.coneGeo = new THREE.ConeGeometry(1.65, 2.85, 16, 1, true);
+      this.coneGeo.translate(0, -1.425, 0);
+      this.ownedGeos.push(this.coneGeo);
+    }
+    const coneMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uColor: { value: new THREE.Color(color) },
+        uOpacity: { value: intensity > 0 ? Math.min(0.085, 0.016 * intensity) : 0 },
+        uTime: { value: vl.seed },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          float fresnel = pow(abs(dot(vNormalView, vViewDir)), 1.65);
+          float vFade = smoothstep(0.0, 0.85, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
+          float dust = 0.88 + 0.12 * sin(vUv.y * 18.0 - uTime * 1.1 + vUv.x * 12.0);
+          float a = uOpacity * fresnel * vFade * dust;
+          gl_FragColor = vec4(uColor * a, a);
+        }
+      `,
+    });
+    const cone = new THREE.Mesh(this.coneGeo, coneMat);
+    cone.position.set(x, y - 0.06, z);
+    cone.visible = intensity > 0.05 && this.effectScale > 0.5;
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(cone);
+    this.ownedMats.push(coneMat);
+    this.lightCones.push({ mat: coneMat, vl, mesh: cone });
+
     return { light: proxy, mat };
   }
 
@@ -637,6 +709,7 @@ export class Level {
     // Yedek Sigorta Dolabı (Bölüm 2: Çift devre için bakım odasında açık etiketli sigorta)
     this.sign(11.18, 1.95, -7.8, Math.PI / 2, 'YEDEK SİGORTA PANOSU', 'JENERATÖR DEVRE-2 İÇİN', '#1e1606', '#ffcc44', 1.4, 0.36);
     const fuseBox = this.makePickupBox(new THREE.Vector3(11.35, 1.05, -7.8), 0x44e8ff, 0x1c2c34);
+    this.spareFusePlaceholder = fuseBox;
     this.interactables.push({
       id: 'spare_fuse',
       label: '[E] Yedek Sigortayı Al (Devre-2)',
@@ -649,6 +722,7 @@ export class Level {
         if (this.campaign.fusePicked) return;
         this.campaign.fusePicked = true;
         fuseBox.visible = false;
+        if (this.spareFuseGlb) this.spareFuseGlb.visible = false;
         this.events.onCampaignNotice?.('Yedek sigorta alındı! Jeneratör panosuna takarak iki devreyi birden çalıştırabilirsin.', 3.8);
         this.events.onCampaignChanged?.();
       },
@@ -680,30 +754,46 @@ export class Level {
     this.decor(14.1, 1.25, -11.0, 0.12, 2.5, 0.34, this.mats.hazard);
     this.decor(13.0, 2.5, -11.0, 2.32, 0.14, 0.34, this.mats.steelDark);
 
-    // Büyük dizel jeneratör gövdesi
+    // Büyük dizel jeneratör gövdesi (çarpışma kutuları korunur; GLB varsa prosedürel yedek gizlenir)
     const gx = 13.0, gz = -15.4;
-    this.solid(gx, 0.18, gz, 3.4, 0.36, 2.2, this.mats.hazard, 'prop');
-    this.solid(gx, 1.15, gz, 2.8, 1.6, 1.5, this.mats.steelYellow, 'prop');
-    this.decor(gx - 0.8, 1.2, gz + 0.78, 0.9, 1.0, 0.12, this.mats.steelDark);
-    this.decor(gx + 0.7, 1.2, gz + 0.78, 0.9, 1.0, 0.12, this.mats.steelDark);
-    // Egzoz boruları
-    this.pipe(gx - 0.6, 1.9, gz - 0.2, gx - 0.6, H - 0.1, gz - 0.2, 0.12, this.mats.pipe);
-    this.pipe(gx + 0.6, 1.9, gz - 0.2, gx + 0.6, H - 0.1, gz - 0.2, 0.12, this.mats.pipe);
+    this.world.add([gx - 1.7, 0, gz - 1.1], [gx + 1.7, 0.36, gz + 1.1], 'prop');
+    this.world.add([gx - 1.4, 0.35, gz - 0.75], [gx + 1.4, 1.95, gz + 0.75], 'prop');
+    this.world.add([13.0 - 0.425, 0, -13.65 - 0.225], [13.0 + 0.425, 1.36, -13.65 + 0.225], 'prop');
+    this.world.add([11.2 - 0.275, 0, -13.65 - 0.2], [11.2 + 0.275, 1.3, -13.65 + 0.2], 'prop');
+    this.world.add([14.8 - 0.275, 0, -13.65 - 0.2], [14.8 + 0.275, 1.3, -13.65 + 0.2], 'prop');
+    this.world.add([10.0 - 0.3, 0, -16.8 - 0.3], [10.0 + 0.3, 0.92, -16.8 + 0.3], 'prop');
+    this.world.add([10.7 - 0.3, 0, -16.9 - 0.3], [10.7 + 0.3, 0.92, -16.9 + 0.3], 'prop');
 
-    // Uyarı tepe lambası
+    const ph = new THREE.Group();
+    const addPhBox = (cx: number, cy: number, cz: number, w: number, h: number, d: number, mat: THREE.Material) => {
+      const m = new THREE.Mesh(boxGeo(w, h, d, 0.5), mat);
+      m.position.set(cx, cy, cz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      ph.add(m);
+    };
+    addPhBox(gx, 0.18, gz, 3.4, 0.36, 2.2, this.mats.hazard);
+    addPhBox(gx, 1.15, gz, 2.8, 1.6, 1.5, this.mats.steelYellow);
+    addPhBox(gx - 0.8, 1.2, gz + 0.78, 0.9, 1.0, 0.12, this.mats.steelDark);
+    addPhBox(gx + 0.7, 1.2, gz + 0.78, 0.9, 1.0, 0.12, this.mats.steelDark);
+    addPhBox(13.0, 0.68, -13.65, 0.85, 1.36, 0.45, this.mats.steelDark);
+    addPhBox(11.2, 0.65, -13.65, 0.55, 1.3, 0.4, this.mats.steelDark);
+    addPhBox(14.8, 0.65, -13.65, 0.55, 1.3, 0.4, this.mats.steelDark);
+
+    // Egzoz boruları (yedek)
+    for (const px of [gx - 0.6, gx + 0.6]) {
+      const pm = new THREE.Mesh(cylGeo(0.12, 0.12, H - 2.0, 10, 0.8), this.mats.pipe);
+      pm.position.set(px, 1.9 + (H - 2.0) / 2, gz - 0.2);
+      ph.add(pm);
+    }
+
+    // Uyarı tepe lambası (yedek)
     this.genBeaconMat = new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff2210, emissiveIntensity: 2.2 });
     const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.22, 12), this.genBeaconMat);
     beacon.position.set(gx, 2.06, gz + 0.2);
-    this.scene.add(beacon);
+    ph.add(beacon);
 
-    // Etkileşimli Şalter Konsolu
-    this.solid(13.0, 0.68, -13.65, 0.85, 1.36, 0.45, this.mats.steelDark, 'prop');
-    this.genScreen = new ScreenCanvas(512, 256);
-    this.genScreen.draw(['GÜÇ ÇIKIŞI: %0', 'ŞALTER: KAPALI', '[E] ÇALIŞTIR'], '#ffaa33', '#150800', 'JENERATÖR KONTROL');
-    const gScr = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.34), new THREE.MeshBasicMaterial({ map: this.genScreen.texture }));
-    gScr.position.set(13.0, 1.08, -13.41);
-    this.scene.add(gScr);
-
+    // Şalter kolu (yedek)
     this.leverPivot = new THREE.Group();
     this.leverPivot.position.set(13.0, 0.72, -13.4);
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.06), this.mats.steel);
@@ -713,7 +803,26 @@ export class Level {
     handle.position.y = 0.32;
     this.leverPivot.add(arm, handle);
     this.leverPivot.rotation.x = 0.65;
-    this.scene.add(this.leverPivot);
+    ph.add(this.leverPivot);
+
+    // Yedek variller
+    for (const [dx, dz, dm] of [[10.0, -16.8, this.mats.paintRed], [10.7, -16.9, this.mats.steel]] as const) {
+      const d = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.92, 14), dm);
+      d.position.set(dx, 0.46, dz);
+      d.castShadow = true;
+      d.receiveShadow = true;
+      ph.add(d);
+    }
+    this.genPlaceholderGroup = ph;
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(ph);
+
+    // Canlı Türkçe şalter ekranı (GLB şalter konsolu eklense de okunaklı kalır)
+    this.genScreen = new ScreenCanvas(512, 256);
+    this.genScreen.draw(['GÜÇ ÇIKIŞI: %0', 'ŞALTER: KAPALI', '[E] ÇALIŞTIR'], '#ffaa33', '#150800', 'JENERATÖR KONTROL');
+    const gScr = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.31), new THREE.MeshBasicMaterial({ map: this.genScreen.texture }));
+    gScr.position.set(13.0, 1.09, -13.38);
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(gScr);
+    this.genScreenMesh = gScr;
 
     this.interactables.push({
       id: 'generator',
@@ -726,8 +835,7 @@ export class Level {
     });
 
     // İki ayrı devre seçici + sigorta yuvası (Bölüm 2: Aydınlık uzun yol vs Karanlık kısa yol)
-    this.solid(11.2, 0.65, -13.65, 0.55, 1.3, 0.4, this.mats.steelDark, 'prop');
-    this.sign(11.2, 1.62, -13.42, 0, 'DEVRE SEÇİCİ & SİGORTA', 'AYDINLATMA VEYA KAPI DEVRESİ', '#121c1e', '#68e8ff', 1.45, 0.36);
+    this.genCircuitSignMesh = this.sign(11.2, 1.62, -13.42, 0, 'DEVRE SEÇİCİ & SİGORTA', 'AYDINLATMA VEYA KAPI DEVRESİ', '#121c1e', '#68e8ff', 1.45, 0.36);
     this.interactables.push({
       id: 'gen_circuit_lights',
       label: '[E] Aydınlatma Devresini Aç (Aydınlık Yol)',
@@ -755,7 +863,6 @@ export class Level {
         this.events.onCampaignChanged?.();
       },
     });
-    this.solid(14.8, 0.65, -13.65, 0.55, 1.3, 0.4, this.mats.steelDark, 'prop');
     this.interactables.push({
       id: 'install_fuse',
       label: '[E] Yedek Sigortayı Tak (Çift Devre)',
@@ -776,13 +883,12 @@ export class Level {
       },
     });
 
-    // Yan variller ve lambalar
-    this.addDrum(10.0, -16.8, this.mats.paintRed);
-    this.addDrum(10.7, -16.9, this.mats.steel);
+    // Yan kasa ve lambalar
     this.addCrate(16.0, -16.5, 1.2, 1.0, 1.1, this.mats.crateOlive);
     this.lamp(13.0, H - 0.04, -13.2, 0xffaa38, 4.6, 12, false, false);
     const alarm = this.lamp(13.0, H - 0.04, -16.2, 0xff2818, 2.8, 10, false, false);
     this.alarmLights.push(alarm.light);
+    if (isGeneratorPropsLoaded()) this.attachGeneratorProps();
   }
 
   private activateGenerator(mode: 'doors' | 'both' = 'both'): void {
@@ -796,7 +902,13 @@ export class Level {
     }
     if (firstActivation) this.wakeTimer = 0.9;
     this.leverPivot.rotation.x = -0.55;
-    this.genBeaconMat.emissive.setHex(0x28ff70);
+    if (this.genGlbLever) this.genGlbLever.rotation.x = this.genGlbLeverRestRotX - 0.9;
+    this.genBeaconMat.emissive.setHex(0x22ee66);
+    for (const bm of this.genGlbBeaconMats) {
+      bm.color.setHex(0x18aa48);
+      bm.emissive.setHex(0x22ee66);
+      bm.emissiveIntensity = 1.35;
+    }
     this.genScreen.draw(
       ['GÜÇ ÇIKIŞI: %100', this.campaign.circuitMode === 'both' ? 'ÇİFT DEVRE: AKTİF' : 'KAPI DEVRESİ: AKTİF', 'GÜVENLİK KAPISI: AÇIK'],
       '#5aff9a',
@@ -1169,14 +1281,71 @@ export class Level {
     this.sign(-14.82, 2.75, -28.0, Math.PI / 2, 'VERİ MERKEZİ →', 'SU/ELEKTRİK TEHLİKESİNİ GİDER', '#0c1820', '#68e8ff', 2.0, 0.44);
 
     // Bölüm 5: Su Basmış Elektrik Bölümü (Z: -26.2..-20.8) + 2 Çözüm (Suyu Tahliye Et / Elektriği Kes)
-    const waterMat = new THREE.MeshStandardMaterial({
-      color: 0x164452,
-      roughness: 0.14,
-      metalness: 0.35,
+    const waterNormal = this.mats.floor.normalMap ?? null;
+    const waterMat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.72,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uNormalMap: { value: waterNormal },
+        uHasNormal: { value: waterNormal ? 1.0 : 0.0 },
+        uSpark: { value: 1.0 },
+        uDeepColor: { value: new THREE.Color(0x0b2630) },
+        uShallowColor: { value: new THREE.Color(0x1f6275) },
+        uSparkColor: { value: new THREE.Color(0x5ae6ff) },
+      },
+      vertexShader: `
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          p.z += sin(p.x * 2.1 + uTime * 2.3) * 0.008 + cos(p.y * 2.6 - uTime * 1.9) * 0.006;
+          vec4 wp = modelMatrix * vec4(p, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform sampler2D uNormalMap;
+        uniform float uHasNormal;
+        uniform float uSpark;
+        uniform vec3 uDeepColor;
+        uniform vec3 uShallowColor;
+        uniform vec3 uSparkColor;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vec2 uv1 = vUv * vec2(4.2, 2.7) + vec2(uTime * 0.045, uTime * 0.025);
+          vec2 uv2 = vUv * vec2(3.1, 3.8) - vec2(uTime * 0.032, -uTime * 0.041);
+          vec3 n1 = uHasNormal > 0.5 ? texture2D(uNormalMap, uv1).xyz * 2.0 - 1.0 : vec3(sin(uv1.x * 16.0), cos(uv1.y * 16.0), 1.0) * 0.2;
+          vec3 n2 = uHasNormal > 0.5 ? texture2D(uNormalMap, uv2).xyz * 2.0 - 1.0 : vec3(cos(uv2.x * 14.0), sin(uv2.y * 14.0), 1.0) * 0.2;
+          vec3 n = normalize(vec3((n1.xy + n2.xy) * 0.62, 1.0));
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float fresnel = pow(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 3.0);
+          vec3 halfDir = normalize(normalize(vec3(0.2, 1.0, -0.15)) + viewDir);
+          float spec = pow(max(dot(n.xzy, halfDir), 0.0), 48.0);
+          float dCenter = length(vUv - vec2(0.52, 0.48));
+          float ripple = 0.5 + 0.5 * sin(dCenter * 22.0 - uTime * 3.8 + n.x * 3.2);
+          // Doğal organik elektrik kıvılcımı (düzenli nokta ızgarası yerine ince kırıklı şerit)
+          float boltWave = abs(vUv.y - 0.5 + 0.14 * sin(vUv.x * 13.0 + uTime * 9.0) + 0.06 * cos(vUv.x * 29.0 - uTime * 17.0));
+          float arcFlash = step(0.55, sin(uTime * 19.0) * sin(uTime * 11.7));
+          float arc = smoothstep(0.032, 0.0, boltWave) * smoothstep(0.45, 0.05, dCenter) * arcFlash * uSpark;
+          vec3 col = mix(vec3(0.03, 0.09, 0.12), vec3(0.09, 0.25, 0.30), fresnel * 0.7 + ripple * 0.14);
+          col += vec3(0.35, 0.62, 0.74) * spec * 0.42;
+          col += uSparkColor * (arc * 1.1 + fresnel * 0.16 * uSpark);
+          float alpha = clamp(0.76 + fresnel * 0.18 + spec * 0.10, 0.0, 0.94);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
     });
-    this.westWaterMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 5.4), waterMat);
+    this.westWaterMat = waterMat;
+    this.ownedMats.push(waterMat);
+    const waterGeo = new THREE.PlaneGeometry(8.4, 5.4, 24, 16);
+    this.ownedGeos.push(waterGeo);
+    this.westWaterMesh = new THREE.Mesh(waterGeo, waterMat);
     this.westWaterMesh.rotation.x = -Math.PI / 2;
     this.westWaterMesh.position.set(-10.5, 0.03, -23.5);
     this.scene.add(this.westWaterMesh);
@@ -1484,8 +1653,9 @@ export class Level {
   // ---------- 7. Tahliye Alanı (İki Çıkış Seçimi + Yağmur + Dışarıdan Süzülen Gün Işığı) ----------
   private buildEvacuationArea(): void {
     const H = 5.4, T = 0.25;
-    // Zemin (X: -16..8, Z: -56..-42)
-    this.decor(-4.0, -0.05, -49.0, 24.4, 0.1, 14.4, this.mats.floor, false, 0.25);
+    // Zemin (X: -16..8, Z: -56..-42): saçak altı kuru beton, yağmur alan dış rampa ıslak beton
+    this.decor(-4.0, -0.05, -45.1, 24.4, 0.1, 6.2, this.mats.floor, false, 0.25);
+    this.decor(-4.0, -0.05, -52.1, 24.4, 0.1, 7.8, this.mats.wetFloor, false, 0.22);
     // Bekleme holü tavanı kapalı (Z: -48..-42), dış rampa yarı açık gökyüzü (Z: -56..-48)
     this.decor(-4.0, H + 0.05, -45.0, 24.4, 0.1, 6.2, this.mats.concrete, false, 0.25);
     // Dış gökyüzü paneli (bulutlu gün ışığı atmosferi)
@@ -1583,10 +1753,21 @@ export class Level {
       },
     });
 
-    // Dışarıdan süzülen soğuk gün ışığı
+    // Dışarıdan süzülen soğuk gün ışığı (gölge atan)
     const daylight = new THREE.DirectionalLight(0xc2dff0, 1.85);
-    daylight.position.set(-2, 12, -46);
+    daylight.position.set(-2, 14, -46);
     daylight.target.position.set(-4, 0, -53);
+    daylight.castShadow = true;
+    daylight.shadow.mapSize.set(1024, 1024);
+    daylight.shadow.bias = -0.0005;
+    daylight.shadow.normalBias = 0.03;
+    daylight.shadow.camera.near = 1;
+    daylight.shadow.camera.far = 42;
+    daylight.shadow.camera.left = -16;
+    daylight.shadow.camera.right = 16;
+    daylight.shadow.camera.top = 12;
+    daylight.shadow.camera.bottom = -12;
+    this.evacDaylight = daylight;
     this.scene.add(daylight, daylight.target);
     this.lamp(-4.0, H - 0.1, -52.5, 0xb8dcf0, 8.5, 22, false, false);
     this.lamp(-6.0, H - 0.1, -44.8, 0xffaa44, 5.0, 14, false, false);
@@ -1612,6 +1793,103 @@ export class Level {
     });
     this.rainPoints = new THREE.LineSegments(rainGeo, rainMat);
     this.scene.add(this.rainPoints);
+  }
+
+  private getDecalMat(kind: DecalKind): THREE.MeshStandardMaterial {
+    let mat = this.decalMats.get(kind);
+    if (mat) return mat;
+    let tex = this.decalTexs.get(kind);
+    if (!tex) {
+      tex = decalTexture(kind);
+      this.decalTexs.set(kind, tex);
+      this.ownedTexs.push(tex);
+    }
+    const isBlood = kind === 'blood_splatter' || kind === 'blood_drag';
+    mat = new THREE.MeshStandardMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+      roughness: isBlood ? 0.24 : 0.88,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    this.decalMats.set(kind, mat);
+    this.ownedMats.push(mat);
+    return mat;
+  }
+
+  private addDecal(x: number, y: number, z: number, w: number, h: number, rx: number, ry: number, kind: DecalKind, zone: ZoneId): void {
+    const geo = new THREE.PlaneGeometry(w, h);
+    this.ownedGeos.push(geo);
+    const m = new THREE.Mesh(geo, this.getDecalMat(kind));
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, 0);
+    m.receiveShadow = true;
+    (this.zoneGroups.get(zone) ?? this.scene).add(m);
+  }
+
+  /** Duvar dibi koyu nem/süpürgelik şeritleri ve 6 türde yüzey kıran decaller. */
+  private buildArchitecturalPolish(): void {
+    const db = this.mats.dampBase;
+
+    // 1) Ana odalarda koyu nem/süpürgelik şeritleri (static batch ile sıfır ekstra draw-call)
+    this.buildZone = 'checkpoint';
+    this.decor(0, 0.16, 3.84, 9.8, 0.32, 0.05, db);
+    this.decor(-4.84, 0.16, 1.65, 0.05, 0.32, 4.4, db);
+
+    this.buildZone = 'corridor';
+    this.decor(11.14, 0.16, -4.0, 0.05, 0.32, 13.6, db);
+    this.decor(14.86, 0.16, -4.0, 0.05, 0.32, 13.6, db);
+
+    this.buildZone = 'generator';
+    this.decor(13.0, 0.16, -18.84, 7.6, 0.32, 0.05, db);
+    this.decor(16.84, 0.16, -15.0, 0.05, 0.32, 7.8, db);
+
+    this.buildZone = 'warehouse';
+    this.decor(4.84, 0.16, -16.0, 0.05, 0.32, 23.6, db);
+    this.decor(-4.84, 0.16, -16.0, 0.05, 0.32, 23.6, db);
+
+    this.buildZone = 'lab';
+    this.decor(-4.84, 0.16, -34.0, 0.05, 0.32, 13.6, db);
+    this.decor(4.84, 0.16, -34.0, 0.05, 0.32, 13.6, db);
+
+    this.buildZone = 'evac';
+    this.decor(-15.84, 0.24, -52.1, 0.06, 0.48, 7.6, db);
+    this.decor(7.84, 0.24, -52.1, 0.06, 0.48, 7.6, db);
+    this.decor(-4.0, 0.24, -55.84, 23.6, 0.48, 0.06, db);
+
+    // 2) 6 Decal türü (kan, sürüklenme izi, pas akıntısı, kir lekesi, mermi delikleri, biyoteklike stencil)
+    const F = -Math.PI / 2;
+    this.addDecal(-1.2, 0.012, -2.1, 1.4, 1.1, F, 0.3, 'blood_splatter', 'checkpoint');
+    this.addDecal(0.8, 0.012, -1.6, 1.8, 0.85, F, 0.9, 'grime_stain', 'checkpoint');
+    this.addDecal(4.85, 1.55, -2.2, 1.1, 1.1, 0, -Math.PI / 2, 'biohazard_stencil', 'checkpoint');
+    this.addDecal(-4.84, 1.45, 2.2, 0.9, 0.9, 0, Math.PI / 2, 'bullet_holes', 'checkpoint');
+
+    this.addDecal(13.0, 0.012, -6.5, 2.2, 0.9, F, Math.PI / 2, 'blood_drag', 'corridor');
+    this.addDecal(14.84, 1.75, -2.5, 1.4, 1.8, 0, -Math.PI / 2, 'rust_leak', 'corridor');
+    this.addDecal(11.16, 1.65, -7.8, 1.2, 1.6, 0, Math.PI / 2, 'rust_leak', 'corridor');
+
+    this.addDecal(11.6, 0.012, -15.6, 2.1, 1.8, F, 0.4, 'grime_stain', 'generator');
+    this.addDecal(15.2, 0.012, -16.8, 1.5, 1.3, F, 0.8, 'grime_stain', 'generator');
+    this.addDecal(16.82, 1.6, -15.0, 1.5, 1.8, 0, -Math.PI / 2, 'rust_leak', 'generator');
+
+    this.addDecal(-0.5, 0.012, -8.4, 1.9, 1.5, F, 0.2, 'blood_splatter', 'warehouse');
+    this.addDecal(2.6, 0.012, -15.5, 2.4, 1.0, F, 1.2, 'blood_drag', 'warehouse');
+    this.addDecal(4.82, 1.8, -12.0, 1.4, 1.8, 0, -Math.PI / 2, 'rust_leak', 'warehouse');
+    this.addDecal(4.82, 1.4, -19.2, 1.0, 1.0, 0, -Math.PI / 2, 'bullet_holes', 'warehouse');
+    this.addDecal(-4.82, 1.55, -14.8, 1.2, 1.2, 0, Math.PI / 2, 'biohazard_stencil', 'warehouse');
+
+    this.addDecal(-1.0, 0.012, -33.2, 1.7, 1.4, F, -0.4, 'blood_splatter', 'lab');
+    this.addDecal(2.0, 0.012, -36.0, 1.6, 0.9, F, 0.7, 'blood_drag', 'lab');
+    this.addDecal(4.82, 1.5, -35.0, 0.95, 0.95, 0, -Math.PI / 2, 'bullet_holes', 'lab');
+
+    this.addDecal(1.6, 2.1, -55.82, 2.2, 2.0, 0, 0, 'rust_leak', 'evac');
+    this.addDecal(-1.5, 0.014, -50.6, 2.0, 1.5, F, 0.5, 'blood_splatter', 'evac');
+    this.addDecal(-12.8, 1.6, -47.82, 1.15, 1.15, 0, 0, 'biohazard_stencil', 'evac');
+    this.addDecal(3.2, 1.4, -55.82, 1.1, 1.1, 0, 0, 'bullet_holes', 'evac');
   }
 
   private buildInfected(): void {
@@ -1853,7 +2131,9 @@ export class Level {
 
     if (this.powerOn) {
       this.leverPivot.rotation.x = -0.55;
+      if (this.genGlbLever) this.genGlbLever.rotation.x = this.genGlbLeverRestRotX - 0.9;
       this.genBeaconMat.emissive.setHex(0x28ff70);
+      for (const bm of this.genGlbBeaconMats) bm.emissive.setHex(0x28ff70);
       this.securityDoor.setLocked(false);
       this.setBoomBoxLit(true);
       if (this.campaign.circuitMode === 'both' || this.campaign.circuitMode === 'lights') {
@@ -1911,17 +2191,143 @@ export class Level {
     for (const inf of this.infected) inf.tryAttachGlb();
   }
 
+  /** 12 jeneratör odası GLB modelini ilgili odalara yerleştirir (çarpışma/etkileşim korunur). */
+  attachGeneratorProps(): number {
+    if (this.genPropsAttached || !isGeneratorPropsLoaded()) return 0;
+    const envMap = this.mats.steel.envMap ?? null;
+    const genZone = this.zoneGroups.get('generator') ?? this.scene;
+    const corrZone = this.zoneGroups.get('corridor') ?? this.scene;
+
+    const place = (
+      file: Parameters<typeof cloneGeneratorProp>[0],
+      x: number,
+      targetY: number,
+      z: number,
+      parent: THREE.Object3D,
+      opts?: { ry?: number; scale?: number; align?: 'bottom' | 'top' | 'none' },
+    ): THREE.Group | null => {
+      const obj = cloneGeneratorProp(file, envMap);
+      if (!obj) return null;
+      if (opts?.ry) obj.rotation.y = opts.ry;
+      if (opts?.scale) obj.scale.setScalar(opts.scale);
+      obj.updateMatrixWorld(true);
+      if (opts?.align === 'bottom' || opts?.align === undefined) {
+        const b = new THREE.Box3().setFromObject(obj);
+        obj.position.set(x, targetY - b.min.y, z);
+      } else if (opts?.align === 'top') {
+        const b = new THREE.Box3().setFromObject(obj);
+        obj.position.set(x, targetY - b.max.y, z);
+      } else {
+        obj.position.set(x, targetY, z);
+      }
+      parent.add(obj);
+      this.generatorPropRoots.push(obj);
+      return obj;
+    };
+
+    const placed: (THREE.Group | null)[] = [];
+    // 07 Emniyet Platformu + 03 Dizel Jeneratör (Ochre şerit alt düğüm rotasyonu yüzünden Box3 kayması yapmasın)
+    const plat = place('07_Emniyet_Platformu.glb', 13.0, 0.0, -15.4, genZone, { align: 'none' });
+    placed.push(plat);
+    placed.push(place('03_Dizel_Jenerator.glb', 13.0, 0.36, -15.4, genZone));
+
+    // 08 Egzoz Borusu (x2)
+    placed.push(place('08_Egzoz_Borusu.glb', 12.4, 1.92, -15.6, genZone));
+    placed.push(place('08_Egzoz_Borusu.glb', 13.6, 1.92, -15.6, genZone));
+
+    // 09 Tepe İkaz Lambası (Beacon malzemesini klonla → canlı kırmızıdan canlı yeşile geçer)
+    const beaconObj = place('09_Tepe_Ikaz.glb', 13.0, 1.94, -15.2, genZone);
+    if (beaconObj) {
+      beaconObj.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        if (m.name === 'Beacon' || m.name.toLowerCase().includes('beacon')) {
+          const base = m.material as THREE.MeshStandardMaterial;
+          if (base?.isMeshStandardMaterial) {
+            const cm = base.clone();
+            cm.color.setHex(this.powerOn ? 0x18aa48 : 0xaa1810);
+            cm.emissive = new THREE.Color(this.powerOn ? 0x22ee66 : 0xff2210);
+            cm.emissiveIntensity = 1.35;
+            m.material = cm;
+            this.genGlbBeaconMats.push(cm);
+          }
+        }
+      });
+    }
+    placed.push(beaconObj);
+
+    // 04 Şalter Konsolu (Lever referansını sakla)
+    const consoleObj = place('04_Salter_Konsolu.glb', 13.0, 0.0, -13.65, genZone);
+    if (consoleObj) {
+      const lev = consoleObj.getObjectByName('Lever');
+      if (lev) {
+        this.genGlbLever = lev;
+        this.genGlbLeverRestRotX = lev.rotation.x;
+        if (this.powerOn) lev.rotation.x = this.genGlbLeverRestRotX - 0.9;
+      }
+      // Canlı ScreenCanvas'i konsolun Screen düğümü önüne hizala
+      const scr = consoleObj.getObjectByName('Screen');
+      if (scr && this.genScreenMesh) {
+        consoleObj.updateMatrixWorld(true);
+        const sb = new THREE.Box3().setFromObject(scr);
+        const sc = sb.getCenter(new THREE.Vector3());
+        this.genScreenMesh.position.set(sc.x, sc.y, sb.max.z + 0.012);
+      }
+    }
+    placed.push(consoleObj);
+
+    // 05 Aydınlatma Panosu, 06 Kapı Panosu, 11 Devre Tabelası (prosedürel çakışan tabelayı gizle)
+    placed.push(place('05_Aydinlatma_Panosu.glb', 11.2, 0.0, -13.65, genZone));
+    placed.push(place('06_Kapi_Panosu.glb', 14.8, 0.0, -13.65, genZone));
+    const circuitSign = place('11_Devre_Tabelasi.glb', 11.2, 1.42, -13.52, genZone);
+    if (circuitSign && this.genCircuitSignMesh) this.genCircuitSignMesh.visible = false;
+    placed.push(circuitSign);
+
+    // 01 Yakıt Varili + 02 Atık Varili
+    placed.push(place('01_Yakit_Varili.glb', 10.0, 0.0, -16.8, genZone));
+    placed.push(place('02_Atik_Varili.glb', 10.7, 0.0, -16.9, genZone, { ry: 0.7 }));
+
+    // 10 Tavan Armatürü (x2 tavana yaslı)
+    placed.push(place('10_Tavan_Armaturu.glb', 13.0, 3.80, -13.2, genZone, { align: 'top' }));
+    placed.push(place('10_Tavan_Armaturu.glb', 13.0, 3.80, -16.2, genZone, { align: 'top' }));
+
+    // 12 Yedek Sigorta (Bakım koridorundaki pickup)
+    const fuseGlb = place('12_Yedek_Sigorta.glb', 11.35, 0.96, -7.8, corrZone, { scale: 2.2, ry: Math.PI / 2 });
+    if (fuseGlb) {
+      this.spareFuseGlb = fuseGlb;
+      fuseGlb.visible = !this.campaign.fusePicked;
+      if (this.spareFusePlaceholder) this.spareFusePlaceholder.visible = false;
+      const it = this.interactables.find((i) => i.id === 'spare_fuse');
+      if (it) it.mesh = fuseGlb;
+    }
+    placed.push(fuseGlb);
+
+    const count = placed.filter(Boolean).length;
+    if (count > 0) {
+      this.genPropsAttached = true;
+      if (this.genPlaceholderGroup) this.genPlaceholderGroup.visible = false;
+    }
+    return count;
+  }
+
   applyGraphicsProfile(profile: GraphicsProfile): void {
     const eq: EffectsQuality = profile === 'low' ? 'low' : profile === 'high' ? 'high' : 'medium';
     this.applyEffectsQuality(eq);
   }
 
-  applyEffectsQuality(quality: EffectsQuality): void {
+  applyEffectsQuality(quality: EffectsQuality, shadowsOn?: boolean): void {
     this.effectScale = quality === 'low' ? 0.35 : quality === 'high' ? 1.0 : 0.7;
     this.activePoolCount = quality === 'low' ? 4 : quality === 'high' ? 8 : 6;
     if (this.rainPoints) {
       const activeVerts = Math.max(40, Math.round(this.rainCount * this.effectScale)) * 2;
       this.rainPoints.geometry.setDrawRange(0, activeVerts);
+    }
+    if (this.evacDaylight && shadowsOn !== undefined) {
+      this.evacDaylight.castShadow = shadowsOn;
+    }
+    const conesOn = quality !== 'low';
+    for (const c of this.lightCones) {
+      c.mesh.visible = conesOn && c.vl.current > 0.05;
     }
   }
 
@@ -2022,6 +2428,36 @@ export class Level {
     const refX = actors[0]?.x ?? 0;
     const refZ = actors[0]?.z ?? 0;
 
+    // HDRI ortam ışığı: iç mekân 0.35, dış yağmurlu rampa 0.75 yumuşak geçiş
+    const targetEnv = refZ < -48.0 ? 0.75 : 0.35;
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(
+      this.scene.environmentIntensity,
+      targetEnv,
+      Math.min(1, dt * 3.0),
+    );
+
+    // Volumetric ışık konisi parlaklık ve toz animasyonu
+    const conesOn = this.effectScale > 0.5;
+    for (const c of this.lightCones) {
+      const on = conesOn && c.vl.current > 0.05;
+      c.mesh.visible = on;
+      if (on) {
+        c.mat.uniforms.uOpacity.value = Math.min(0.085, 0.016 * c.vl.current);
+        c.mat.uniforms.uTime.value = time + c.vl.seed;
+      }
+    }
+
+    // Su basmış elektrik odası hareketli normal-map su shader'ı ve kıvılcım titreşimi
+    const hazardActive = !isWestHazardCleared(this.campaign);
+    if (this.westWaterMat && this.westWaterMesh?.visible) {
+      this.westWaterMat.uniforms.uTime.value = time;
+      this.westWaterMat.uniforms.uSpark.value = hazardActive ? 1.0 : 0.0;
+    }
+    if (this.westSparkLight && hazardActive) {
+      const arc = Math.sin(time * 24.0) * Math.sin(time * 17.3);
+      this.westSparkLight.intensity = arc > 0.65 ? 5.2 : 1.4;
+    }
+
     // Kapalı opak kapı arkasındaki ve uzak odalardaki statik çizimleri gizle (gözlem camlı odalar korunur)
     const dcGrp = this.zoneGroups.get('datacenter');
     if (dcGrp) dcGrp.visible = !this.dataCenterDoor.locked || this.dataCenterDoor.open > 0.01 || refX < -12.5;
@@ -2109,6 +2545,7 @@ export class Level {
     }
     const skipRoots = new Set<THREE.Object3D>();
     if (this.boomboxWrapper) skipRoots.add(this.boomboxWrapper);
+    for (const gp of this.generatorPropRoots) skipRoots.add(gp);
     for (const inf of this.infected) skipRoots.add(inf.root);
     for (const d of this.doors) skipRoots.add(d.group);
 
@@ -2152,6 +2589,11 @@ export class Level {
       this.boomboxEmissiveMats = [];
     }
 
+    for (const m of this.genGlbBeaconMats) m.dispose();
+    this.genGlbBeaconMats = [];
+    this.generatorPropRoots = [];
+    this.genGlbLever = null;
+    this.spareFuseGlb = null;
     for (const inf of this.infected) inf.dispose();
     for (const d of this.doors) d.dispose();
     for (const g of this.ownedGeos) if (!disposedGeos.has(g)) g.dispose();

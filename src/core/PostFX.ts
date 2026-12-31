@@ -1,0 +1,146 @@
+import * as THREE from 'three';
+import {
+  BloomEffect,
+  BrightnessContrastEffect,
+  EffectComposer,
+  EffectPass,
+  HueSaturationEffect,
+  RenderPass,
+  ToneMappingEffect,
+  ToneMappingMode,
+  VignetteEffect,
+} from 'postprocessing';
+import { N8AOPostPass } from 'n8ao';
+import type { EffectsQuality, GraphicsProfile } from '../save/Save';
+
+export type PostFxMode = 'off' | 'medium' | 'high';
+
+/**
+ * Grafik profiline bağlı Post-Processing yöneticisi:
+ * - low: kapalı (doğrudan WebGLRenderer)
+ * - medium: Bloom + Vignette + Color Grading + ACES Filmic Tone Mapping
+ * - high: medium + N8AO temas gölgesi (SSAO)
+ */
+export class PostFX {
+  private composer: EffectComposer | null = null;
+  private aoPass: N8AOPostPass | null = null;
+  private scene: THREE.Scene | null = null;
+  private camera: THREE.Camera | null = null;
+  private mode: PostFxMode = 'off';
+
+  constructor(private renderer: THREE.WebGLRenderer) {}
+
+  get activeMode(): PostFxMode {
+    return this.mode;
+  }
+
+  get enabled(): boolean {
+    return this.mode !== 'off' && this.composer !== null;
+  }
+
+  static resolveMode(profile: GraphicsProfile, effectsQuality: EffectsQuality): PostFxMode {
+    if (profile === 'low') return 'off';
+    if (profile === 'high') return 'high';
+    if (profile === 'medium') return 'medium';
+    // custom profilde effectsQuality belirler
+    return effectsQuality === 'low' ? 'off' : effectsQuality === 'high' ? 'high' : 'medium';
+  }
+
+  configure(
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    profile: GraphicsProfile,
+    effectsQuality: EffectsQuality,
+  ): void {
+    const nextMode = PostFX.resolveMode(profile, effectsQuality);
+    if (nextMode === this.mode && this.scene === scene && this.camera === camera) {
+      return;
+    }
+
+    this.dispose();
+    this.scene = scene;
+    this.camera = camera;
+    this.mode = nextMode;
+
+    if (nextMode === 'off') return;
+
+    const w = window.innerWidth || 1280;
+    const h = window.innerHeight || 720;
+
+    // HDR (HalfFloatType) tamponu: emissiveIntensity > 1 olan lambaların Bloom'da parlamasını sağlar
+    const composer = new EffectComposer(this.renderer, {
+      frameBufferType: THREE.HalfFloatType,
+      multisampling: nextMode === 'high' ? 2 : 0,
+    });
+
+    composer.addPass(new RenderPass(scene, camera));
+
+    if (nextMode === 'high') {
+      const aoPass = new N8AOPostPass(scene, camera, w, h);
+      aoPass.setQualityMode('Low');
+      aoPass.configuration.aoRadius = 1.45;
+      aoPass.configuration.distanceFalloff = 0.85;
+      aoPass.configuration.intensity = 2.1;
+      aoPass.configuration.halfRes = true;
+      aoPass.configuration.color = new THREE.Color(0x05090d);
+      composer.addPass(aoPass);
+      this.aoPass = aoPass;
+    }
+
+    const bloom = new BloomEffect({
+      mipmapBlur: true,
+      luminanceThreshold: 0.92,
+      luminanceSmoothing: 0.28,
+      intensity: 0.42,
+      radius: 0.62,
+    });
+
+    const colorContrast = new BrightnessContrastEffect({
+      brightness: 0.0,
+      contrast: 0.06,
+    });
+
+    const colorGrade = new HueSaturationEffect({
+      hue: -0.02,
+      saturation: 0.06,
+    });
+
+    const vignette = new VignetteEffect({
+      eskil: false,
+      offset: 0.32,
+      darkness: 0.42,
+    });
+
+    const toneMapping = new ToneMappingEffect({
+      mode: ToneMappingMode.ACES_FILMIC,
+    });
+
+    composer.addPass(
+      new EffectPass(camera, bloom, colorContrast, colorGrade, vignette, toneMapping),
+    );
+    composer.setSize(w, h, false);
+    this.composer = composer;
+  }
+
+  setSize(width: number, height: number): void {
+    if (!this.composer) return;
+    this.composer.setSize(width, height, false);
+    this.aoPass?.setSize(width, height);
+  }
+
+  render(dt?: number): void {
+    if (this.composer && this.mode !== 'off') {
+      this.composer.render(dt);
+    } else if (this.scene && this.camera) {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  dispose(): void {
+    if (this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+    }
+    this.aoPass = null;
+  }
+}

@@ -58,7 +58,8 @@ export function buildPBR(size: number, painter: (u: number, v: number) => Texel,
     const t = painter(x / n, y / n);
     const i = (y * n + x) * 4;
     albedo[i] = clamp01(t.r) * 255; albedo[i + 1] = clamp01(t.g) * 255; albedo[i + 2] = clamp01(t.b) * 255; albedo[i + 3] = 255;
-    orm[i] = 255; orm[i + 1] = clamp01(t.rough) * 255; orm[i + 2] = clamp01(t.metal) * 255; orm[i + 3] = 255;
+    const ao = 200 + clamp01(t.h) * 55;
+    orm[i] = ao; orm[i + 1] = clamp01(t.rough) * 255; orm[i + 2] = clamp01(t.metal) * 255; orm[i + 3] = 255;
     height[y * n + x] = t.h;
   }
   const normal = new Uint8ClampedArray(n * n * 4);
@@ -402,4 +403,133 @@ export function muzzleFlashTexture(): THREE.CanvasTexture {
   }
   ctx.beginPath(); ctx.arc(0, 0, 38, 0, 7); ctx.fill();
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+export type DecalKind = 'blood_splatter' | 'blood_drag' | 'rust_leak' | 'grime_stain' | 'bullet_holes' | 'biohazard_stencil';
+
+/** Yüzey tekrarını kıran 6 prosedürel decal dokusu (şeffaf PNG-benzeri CanvasTexture). */
+export function decalTexture(kind: DecalKind): THREE.CanvasTexture {
+  const S = 256;
+  const [c, ctx] = canvas(S);
+  ctx.clearRect(0, 0, S, S);
+  const rnd = (s: number) => hash(Math.floor(s * 17.3), Math.floor(s * 31.7), 97);
+
+  if (kind === 'blood_splatter') {
+    for (let i = 0; i < 22; i++) {
+      const a = rnd(i * 1.1) * Math.PI * 2;
+      const d = rnd(i * 2.3) * 70;
+      const r = 8 + rnd(i * 3.7) * 26;
+      const cx = 128 + Math.cos(a) * d;
+      const cy = 128 + Math.sin(a) * d;
+      const g = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+      g.addColorStop(0, 'rgba(62, 6, 8, 0.92)');
+      g.addColorStop(0.65, 'rgba(92, 10, 12, 0.76)');
+      g.addColorStop(1, 'rgba(70, 4, 6, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'blood_drag') {
+    for (let s = 0; s < 5; s++) {
+      const y0 = 64 + s * 28 + (rnd(s) - 0.5) * 14;
+      const g = ctx.createLinearGradient(12, y0, 244, y0);
+      g.addColorStop(0, 'rgba(68, 8, 10, 0)');
+      g.addColorStop(0.18, 'rgba(76, 8, 10, 0.82)');
+      g.addColorStop(0.75, 'rgba(58, 6, 8, 0.45)');
+      g.addColorStop(1, 'rgba(48, 4, 6, 0)');
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 10 + rnd(s + 9) * 14;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(12, y0);
+      ctx.bezierCurveTo(85, y0 + (rnd(s + 3) - 0.5) * 26, 175, y0 + (rnd(s + 6) - 0.5) * 22, 244, y0 + (rnd(s + 2) - 0.5) * 16);
+      ctx.stroke();
+    }
+  } else if (kind === 'rust_leak') {
+    for (let i = 0; i < 14; i++) {
+      const x = 36 + rnd(i * 4.1) * 184;
+      const len = 85 + rnd(i * 1.9) * 150;
+      const w = 8 + rnd(i * 2.7) * 16;
+      const g = ctx.createLinearGradient(x, 8, x, 8 + len);
+      g.addColorStop(0, 'rgba(92, 42, 16, 0.78)');
+      g.addColorStop(0.45, 'rgba(78, 36, 14, 0.48)');
+      g.addColorStop(1, 'rgba(60, 28, 12, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(x, 8 + len * 0.5, w * 0.5, len * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'grime_stain') {
+    const g = ctx.createRadialGradient(128, 128, 12, 128, 128, 120);
+    g.addColorStop(0, 'rgba(18, 22, 20, 0.72)');
+    g.addColorStop(0.55, 'rgba(26, 30, 26, 0.42)');
+    g.addColorStop(1, 'rgba(26, 30, 26, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    for (let i = 0; i < 16; i++) {
+      const rx = 44 + rnd(i * 3.1) * 168;
+      const ry = 44 + rnd(i * 5.2) * 168;
+      const rr = 14 + rnd(i * 1.7) * 28;
+      const sg = ctx.createRadialGradient(rx, ry, 2, rx, ry, rr);
+      sg.addColorStop(0, 'rgba(16, 18, 16, 0.35)');
+      sg.addColorStop(1, 'rgba(16, 18, 16, 0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'bullet_holes') {
+    for (let i = 0; i < 5; i++) {
+      const hx = 60 + rnd(i * 2.9) * 136;
+      const hy = 60 + rnd(i * 4.3) * 136;
+      const halo = ctx.createRadialGradient(hx, hy, 2, hx, hy, 26);
+      halo.addColorStop(0, 'rgba(12, 12, 12, 0.95)');
+      halo.addColorStop(0.28, 'rgba(72, 74, 70, 0.72)');
+      halo.addColorStop(0.6, 'rgba(42, 42, 40, 0.32)');
+      halo.addColorStop(1, 'rgba(42, 42, 40, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(8, 8, 8, 0.96)';
+      ctx.beginPath();
+      ctx.arc(hx, hy, 4.5 + rnd(i) * 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // biohazard_stencil
+    ctx.save();
+    ctx.translate(128, 128);
+    ctx.globalAlpha = 0.62;
+    ctx.strokeStyle = '#c89b1e';
+    ctx.lineWidth = 10;
+    for (let k = 0; k < 3; k++) {
+      const a = (k * Math.PI * 2) / 3 - Math.PI / 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 38, Math.sin(a) * 38, 36, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'destination-out';
+    for (let k = 0; k < 3; k++) {
+      const a = (k * Math.PI * 2) / 3 - Math.PI / 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 46, Math.sin(a) * 46, 20, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(200, 155, 30, 0.55)';
+    ctx.font = 'bold 26px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('BİYOTEHLİKE 03', 128, 226);
+  }
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
 }

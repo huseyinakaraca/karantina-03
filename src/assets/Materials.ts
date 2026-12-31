@@ -1,14 +1,58 @@
 import * as THREE from 'three';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import {
   buildPBR, concretePainter, floorPainter, paintedSteelPainter, hazardPainter, woodPainter,
-  stipplePainter, glovePainter, crackedGlassTexture, PBRSet,
+  stipplePainter, glovePainter, crackedGlassTexture, fbm, PBRSet,
 } from './ProceduralTextures';
 
 function std(set: PBRSet, opts: THREE.MeshStandardMaterialParameters = {}, normal = 1): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     map: set.map, normalMap: set.normalMap, normalScale: new THREE.Vector2(normal, normal),
+    aoMap: set.orm, aoMapIntensity: 0.45,
     roughnessMap: set.orm, metalnessMap: set.orm, roughness: 1, metalness: 1, ...opts,
   });
+}
+
+/** Dünya koordinatlı makro kir/varyasyon ve duvar dibi nem geçişi ekleyerek beton tekrarını kırar. */
+export function applyWallBreakupShader(mat: THREE.MeshStandardMaterial, key: string): void {
+  mat.customProgramCacheKey = () => `sektor7-wall-breakup-${key}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vS7WorldPos;\nvarying vec3 vS7WorldNormal;')
+      .replace(
+        '#include <worldpos_vertex>',
+        '#include <worldpos_vertex>\nvS7WorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvS7WorldNormal = normalize(mat3(modelMatrix) * objectNormal);',
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vS7WorldPos;\nvarying vec3 vS7WorldNormal;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        // Yalnızca dikey duvarlarda düşük frekanslı makro kırılma, desaturasyon + duvar dibi koyu nem geçişi
+        float s7WallMask = 1.0 - smoothstep(0.45, 0.75, abs(vS7WorldNormal.y));
+        float s7Macro = 0.5 + 0.25 * sin(vS7WorldPos.x * 0.43 + vS7WorldPos.z * 0.37) * cos(vS7WorldPos.y * 0.71 + vS7WorldPos.x * 0.19)
+                      + 0.16 * sin(vS7WorldPos.z * 0.91 - vS7WorldPos.x * 0.53)
+                      + 0.14 * cos(vS7WorldPos.x * 1.37 + vS7WorldPos.y * 1.13);
+        float s7Lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        // Tekrar eden kahverengi lekeleri yumuşatıp daha doğal endüstriyel beton tonuna çek
+        vec3 s7Desat = mix(diffuseColor.rgb, vec3(s7Lum) * vec3(0.95, 0.98, 1.02), s7WallMask * 0.48);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(s7Desat, vec3(s7Lum * 0.76, s7Lum * 0.80, s7Lum * 0.84), clamp(s7Macro, 0.0, 1.0) * 0.55), s7WallMask);
+        float s7Tint = mix(0.68, 1.14, clamp(s7Macro, 0.0, 1.0));
+        diffuseColor.rgb *= mix(1.0, s7Tint, s7WallMask * 0.78);
+        // Duvar dibi (y < 0.80 m) nem/kir kararması
+        float s7Damp = (1.0 - smoothstep(0.0, 0.80, vS7WorldPos.y)) * s7WallMask;
+        diffuseColor.rgb *= (1.0 - s7Damp * 0.54);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float s7WallMaskR = 1.0 - smoothstep(0.45, 0.75, abs(vS7WorldNormal.y));
+        float s7DampR = (1.0 - smoothstep(0.0, 0.55, vS7WorldPos.y)) * s7WallMaskR;
+        roughnessFactor = mix(roughnessFactor, 0.28, s7DampR * 0.65);`,
+      );
+  };
+  mat.needsUpdate = true;
 }
 
 /** Oyun boyunca paylaşılan malzemeler (oturumlar arasında yeniden kullanılır). */
@@ -16,6 +60,9 @@ export class Materials {
   concrete!: THREE.MeshStandardMaterial;
   concreteBlock!: THREE.MeshStandardMaterial;
   floor!: THREE.MeshStandardMaterial;
+  wetFloor!: THREE.MeshStandardMaterial;
+  dampBase!: THREE.MeshStandardMaterial;
+  sceneEnvMap: THREE.Texture | null = null;
   steel!: THREE.MeshStandardMaterial;
   steelDark!: THREE.MeshStandardMaterial;
   steelYellow!: THREE.MeshStandardMaterial;
@@ -90,7 +137,16 @@ export class Materials {
 
     this.concrete = std(concrete);
     this.concreteBlock = std(concrete, { color: 0xaab3b8 });
+    applyWallBreakupShader(this.concrete, 'concrete');
+    applyWallBreakupShader(this.concreteBlock, 'concrete-block');
     this.floor = std(floor, {}, 0.75);
+    this.wetFloor = this.buildWetConcreteFloorMat(this.floor.normalMap!, aniso);
+    this.dampBase = new THREE.MeshStandardMaterial({
+      color: 0x202629,
+      roughness: 0.26,
+      metalness: 0.08,
+      envMapIntensity: 0.85,
+    });
     this.loadPolyHaven(aniso);
     this.steel = std(steel, {}, 0.55);
     this.steelDark = std(steelDark, {}, 0.45);
@@ -236,7 +292,83 @@ export class Materials {
       loader.load(`${base}/arm.jpg`, (t) => { arm = prep(t, false); done(); }, undefined, () => { /* prosedürel yedek */ });
     };
     apply(this.concrete, 'concrete_slab_wall', 0xb8c2c8, 1.0);
-    apply(this.concreteBlock, 'concrete_wall_003', 0xaab3b8, 1.05);
+    apply(this.concreteBlock, 'concrete_wall_003', 0x8e9aa2, 0.85);
+  }
+
+  /** Islak dış beton zemini (yağmur birikintileri: düşük roughness + hafif metalik yansıma). */
+  buildWetConcreteFloorMat(normalMap: THREE.Texture, aniso = 8): THREE.MeshStandardMaterial {
+    const S = 256;
+    const c = document.createElement('canvas'); c.width = S; c.height = S;
+    const ctx = c.getContext('2d')!;
+    const rc = document.createElement('canvas'); rc.width = S; rc.height = S;
+    const rctx = rc.getContext('2d')!;
+    const img = ctx.createImageData(S, S);
+    const rimg = rctx.createImageData(S, S);
+
+    for (let y = 0; y < S; y++) {
+      const v = y / S;
+      for (let x = 0; x < S; x++) {
+        const u = x / S;
+        const puddleN = fbm(u, v, 5, 4, 83);
+        const grit = fbm(u, v, 3, 26, 29);
+        const puddle = puddleN > 0.60 ? Math.min(1, (puddleN - 0.60) / 0.10) : 0;
+        const seam = (Math.abs((u * 2) % 1) < 0.012 || Math.abs((v * 2) % 1) < 0.012) ? 0.14 : 0;
+        const base = Math.max(0.14, 0.34 - puddle * 0.13 + (grit - 0.5) * 0.08 - seam);
+        const rou = puddle > 0.1 ? 0.09 + (1 - puddle) * 0.24 : 0.78 + (grit - 0.5) * 0.16;
+        const i = (y * S + x) * 4;
+        img.data[i] = base * 0.92 * 255; img.data[i + 1] = base * 0.98 * 255; img.data[i + 2] = base * 1.07 * 255; img.data[i + 3] = 255;
+        rimg.data[i] = rou * 255; rimg.data[i + 1] = rou * 255; rimg.data[i + 2] = rou * 255; rimg.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    rctx.putImageData(rimg, 0, 0);
+    const map = new THREE.CanvasTexture(c);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = aniso;
+    const rmap = new THREE.CanvasTexture(rc);
+    rmap.wrapS = rmap.wrapT = THREE.RepeatWrapping; rmap.anisotropy = aniso;
+    return new THREE.MeshStandardMaterial({
+      color: 0x9aaab4,
+      map,
+      normalMap,
+      normalScale: new THREE.Vector2(0.18, 0.18),
+      roughnessMap: rmap,
+      roughness: 1.0,
+      metalness: 0.16,
+      envMapIntensity: 1.35,
+    });
+  }
+
+  /** Poly Haven CC0 1K karanlık gece HDRI'ını RGBELoader ile yükleyip global PMREM envMap üretir. */
+  loadSceneEnvironment(
+    renderer: THREE.WebGLRenderer,
+    onLoaded?: (env: THREE.Texture) => void,
+  ): Promise<THREE.Texture | null> {
+    if (this.sceneEnvMap) {
+      onLoaded?.(this.sceneEnvMap);
+      return Promise.resolve(this.sceneEnvMap);
+    }
+    return new Promise((resolve) => {
+      const loader = new RGBELoader();
+      loader.load(
+        './env/sektor7_night_1k.hdr',
+        (hdrTex) => {
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          pmrem.compileEquirectangularShader();
+          const rt = pmrem.fromEquirectangular(hdrTex);
+          hdrTex.dispose();
+          pmrem.dispose();
+          this.sceneEnvMap = rt.texture;
+          for (const m of [this.gunSteel, this.gunAlloy, this.gunBlack, this.brass, this.wetFloor, this.dampBase]) {
+            m.envMap = rt.texture;
+            m.needsUpdate = true;
+          }
+          onLoaded?.(rt.texture);
+          resolve(rt.texture);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
   }
 
   /**

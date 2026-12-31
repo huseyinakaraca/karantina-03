@@ -38,6 +38,7 @@ export class LookdevEvac {
 
   private rainLines: THREE.LineSegments;
   private rainPosAttr: THREE.BufferAttribute;
+  private daylightLight: THREE.DirectionalLight;
   private beacons: THREE.MeshBasicMaterial[] = [];
   private particles: Particle[] = [];
   private dustTex: THREE.CanvasTexture;
@@ -47,20 +48,32 @@ export class LookdevEvac {
   constructor(private mats: Materials, _events: LevelEvents) {
     // Soğuk puslu dış atmosfer ve mesafeyle artan soğuk sis
     this.scene.background = new THREE.Color(0x16242e);
-    this.scene.fog = new THREE.FogExp2(0x15232d, 0.042);
+    this.scene.fog = new THREE.FogExp2(0x395566, 0.035);
 
     this.dustTex = radialSpriteTexture('rgba(190,200,205,0.85)', 'rgba(120,130,135,0)', 'rgba(155,165,170,0.45)');
     this.bloodTex = radialSpriteTexture('rgba(130,10,14,0.95)', 'rgba(50,3,5,0)', 'rgba(95,8,12,0.58)');
     this.sparkTex = radialSpriteTexture('rgba(255,240,180,1)', 'rgba(255,140,30,0)', 'rgba(255,175,65,0.65)');
 
     // Soğuk gökyüzü dolgu ışığı + eğik soğuk gün ışığı
-    const hemi = new THREE.HemisphereLight(0x88b4cc, 0x1a1e20, 0.72);
+    const hemi = new THREE.HemisphereLight(0xb6d9f1, 0x594a40, 1.24);
     this.scene.add(hemi);
 
     const daylight = new THREE.DirectionalLight(0xa6cee8, 1.95);
     daylight.position.set(-8, 16, -64);
     daylight.target.position.set(0, 0, -50);
+    daylight.castShadow = true;
+    daylight.shadow.mapSize.set(1024, 1024);
+    daylight.shadow.bias = -0.0005;
+    daylight.shadow.normalBias = 0.03;
+    daylight.shadow.camera.near = 1;
+    daylight.shadow.camera.far = 42;
+    daylight.shadow.camera.left = -16;
+    daylight.shadow.camera.right = 16;
+    daylight.shadow.camera.top = 12;
+    daylight.shadow.camera.bottom = -12;
+    this.daylightLight = daylight;
     this.scene.add(daylight, daylight.target);
+    this.scene.environmentIntensity = 0.75;
 
     const wallMat = this.buildNonRepeatingWallMat();
     const wetFloorMat = this.buildWetConcreteFloorMat();
@@ -155,7 +168,7 @@ export class LookdevEvac {
     rainGeo.setAttribute('position', this.rainPosAttr);
     this.rainLines = new THREE.LineSegments(
       rainGeo,
-      new THREE.LineBasicMaterial({ color: 0xb8d8ec, transparent: true, opacity: 0.34, depthWrite: false }),
+      new THREE.LineBasicMaterial({ color: 0xb8d8ec, transparent: true, opacity: 0.17, depthWrite: false }),
     );
     this.scene.add(this.rainLines);
 
@@ -163,6 +176,20 @@ export class LookdevEvac {
     const doctor = new Infected(0, 0, -52.2, Math.PI, 0, 'slow');
     this.infected.push(doctor);
     this.scene.add(doctor.root);
+    const contact = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.25, 0.84),
+      new THREE.MeshBasicMaterial({
+        map: this.dustTex, color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false,
+      }),
+    );
+    contact.rotation.x = -Math.PI / 2;
+    contact.position.y = 0.009;
+    doctor.root.add(contact);
+
+    const bounce = new THREE.DirectionalLight(0xb9dcff, 1.1);
+    bounce.position.set(4, 5, -46);
+    bounce.target.position.set(0, 1, -52);
+    this.scene.add(bounce, bounce.target);
 
     this.nav = new NavGrid(this.world, -16, -56.5, 8, -41.5, 0.5, 0.4, ['door', 'glass']);
   }
@@ -225,10 +252,10 @@ export class LookdevEvac {
         const u = x / S;
         const puddleN = fbm(u, v, 5, 4, 83);
         const grit = fbm(u, v, 3, 26, 29);
-        const puddle = puddleN > 0.53 ? Math.min(1, (puddleN - 0.53) / 0.14) : 0;
+        const puddle = puddleN > 0.61 ? Math.min(1, (puddleN - 0.61) / 0.10) : 0;
         const seam = (Math.abs((u * 2) % 1) < 0.012 || Math.abs((v * 2) % 1) < 0.012) ? 0.14 : 0;
         const base = Math.max(0.14, 0.34 - puddle * 0.12 + (grit - 0.5) * 0.08 - seam);
-        const rou = puddle > 0.1 ? 0.10 + (1 - puddle) * 0.25 : 0.48 + (grit - 0.5) * 0.16;
+        const rou = puddle > 0.1 ? 0.10 + (1 - puddle) * 0.25 : 0.79 + (grit - 0.5) * 0.16;
         const i = (y * S + x) * 4;
         img.data[i] = base * 0.92 * 255; img.data[i + 1] = base * 0.98 * 255; img.data[i + 2] = base * 1.06 * 255; img.data[i + 3] = 255;
         rimg.data[i] = rou * 255; rimg.data[i + 1] = rou * 255; rimg.data[i + 2] = rou * 255; rimg.data[i + 3] = 255;
@@ -244,7 +271,7 @@ export class LookdevEvac {
       color: 0xa6b4bc,
       map,
       normalMap: this.mats.floor.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.16, 0.16),
       roughnessMap: rmap,
       roughness: 1.0,
       metalness: 0.14,
@@ -296,7 +323,7 @@ export class LookdevEvac {
 
     // Sıcak amber servis lambaları (soğuk mavi sisle yüksek atmosfer kontrastı)
     const warmSpots: [number, number, number][] = [
-      [-4.1, 3.1, -48.1],
+      [-3.8, 2.15, -55.58],
       [4.1, 3.1, -48.1],
       [7.15, 2.7, -52.4],
       [-15.15, 2.7, -52.4],
@@ -308,7 +335,7 @@ export class LookdevEvac {
         new THREE.BoxGeometry(0.16, 0.22, 0.10),
         new THREE.MeshBasicMaterial({ color: 0xffb255 }),
       );
-      bulb.position.z = lz < -50 ? 0.06 : -0.06;
+      bulb.position.z = lz < -50 ? 0.105 : -0.105;
       cage.add(bulb);
       this.scene.add(cage);
 
@@ -330,6 +357,12 @@ export class LookdevEvac {
     const hall = new THREE.Mesh(new THREE.BoxGeometry(28, 12, 10), silMat);
     hall.position.set(6, 5.5, -84);
     this.scene.add(hall);
+    const windowGlow = new THREE.MeshBasicMaterial({ color: 0xffcc86 });
+    const windows = new THREE.InstancedMesh(new THREE.BoxGeometry(1.3, 0.85, 0.1), windowGlow, 8);
+    for (let i = 0; i < windows.count; i++) {
+      windows.setMatrixAt(i, new THREE.Matrix4().makeTranslation(1 + i * 1.8, 8.5, -78.92));
+    }
+    this.scene.add(windows);
     // Vinç kolu & kule direği + yanıp sönen kırmızı ikaz ışıkları
     const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.55, 22, 8), silMat);
     tower.position.set(11, 10.5, -72);
@@ -368,6 +401,10 @@ export class LookdevEvac {
 
   attachGlbToAll(): void {
     for (const inf of this.infected) inf.tryAttachGlb();
+  }
+
+  setDaylightShadows(on: boolean): void {
+    this.daylightLight.castShadow = on;
   }
 
   spawnImpact(pos: THREE.Vector3, kind: 'wall' | 'blood'): void {

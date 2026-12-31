@@ -1,9 +1,9 @@
 import { operatorHand, serviceSlide } from './Operator';
-import { cloneShotgunGlb, disposeShotgunGlbInstance, isShotgunGlbLoaded } from './ShotgunGlbLoader';
+import { cloneWeaponGlb, disposeWeaponGlbInstances, isWeaponGlbLoaded } from './WeaponGlbLoader';
 import * as THREE from 'three';
 import type { Materials } from '../assets/Materials';
 import { muzzleFlashTexture } from '../assets/ProceduralTextures';
-import type { WeaponId, WeaponInstance } from './Weapon';
+import { WEAPON_ORDER, type WeaponId, type WeaponInstance } from './Weapon';
 
 interface Casing {
   mesh: THREE.Mesh;
@@ -21,8 +21,9 @@ interface RigHandle {
   /** ADS konumunda nişangâh/optik noktası tam ekran merkezine (0,0) hizalanır. */
   adsPos: THREE.Vector3;
   flashScale: number;
-  slide?: THREE.Group;
-  mag?: THREE.Group;
+  slide?: THREE.Object3D;
+  slideRestZ?: number;
+  mag?: THREE.Object3D;
   magRest?: THREE.Vector3;
   pump?: THREE.Object3D;
   pumpRestZ?: number;
@@ -31,6 +32,8 @@ interface RigHandle {
   leftRest: THREE.Vector3;
   leftRestRot: THREE.Euler;
   rightHand: THREE.Object3D;
+  isGlb?: boolean;
+  weaponScale?: number;
 }
 
 /** Yuvarlatılmış kenarlı (beveled) kutu geometrisi — kutu hissini kırar. */
@@ -74,8 +77,8 @@ export class WeaponView {
   private pumpAnim = 0;
   private adsAlpha = 0;
   private sprintAlpha = 0;
-  private shotgunGlbActive = false;
-  private shotgunSkeletons: THREE.Skeleton[] = [];
+  private glbActive = new Set<WeaponId>();
+  private glbSkeletons: THREE.Skeleton[] = [];
   private sharedMats: Set<THREE.Material>;
   private shotgunLeftPos = new THREE.Vector3();
   private shotgunLeftInit = false;
@@ -97,20 +100,20 @@ export class WeaponView {
     }
     this.shellMat = new THREE.MeshStandardMaterial({ color: 0xb2221a, roughness: 0.42, metalness: 0.08 });
 
-    // Kısa menzilli 1. şahıs silah/eldiven ışık seti (≤0.95m: deponun genel parlaklığını değiştirmez)
-    const keyLight = new THREE.PointLight(0xd2e4f0, 0.90, 0.95, 1.6);
-    keyLight.position.set(-0.20, 0.24, 0.10);
-    const rimLight = new THREE.PointLight(0xffdfb8, 0.50, 0.85, 1.8);
-    rimLight.position.set(0.26, 0.05, -0.18);
-    const underFill = new THREE.PointLight(0x88a4b2, 0.36, 0.75, 1.8);
-    underFill.position.set(0.0, -0.22, -0.05);
+    // Kısa menzilli 1. şahıs silah/eldiven ışık seti (kenarları şekillendirir, koyu eldiven/metali patlatmaz)
+    const keyLight = new THREE.PointLight(0xd2e4f0, 0.26, 0.95, 1.6);
+    keyLight.position.set(-0.28, 0.30, -0.04);
+    const rimLight = new THREE.PointLight(0xffdfb8, 0.18, 0.85, 1.8);
+    rimLight.position.set(0.30, 0.08, -0.24);
+    const underFill = new THREE.PointLight(0x88a4b2, 0.10, 0.75, 1.8);
+    underFill.position.set(0.0, -0.28, -0.10);
     this.root.add(keyLight, rimLight, underFill);
 
-    this.rigs.set('pistol', this.buildPistol());
-    this.rigs.set('shotgun', isShotgunGlbLoaded() ? this.buildShotgunPlaceholder() : this.buildShotgun());
-    this.rigs.set('smg', this.buildSmg());
-    this.rigs.set('rifle', this.buildRifle());
-    this.attachShotgunGlb();
+    this.rigs.set('pistol', isWeaponGlbLoaded('pistol') ? this.buildGlbPlaceholder('pistol') : this.buildPistol());
+    this.rigs.set('shotgun', isWeaponGlbLoaded('shotgun') ? this.buildGlbPlaceholder('shotgun') : this.buildShotgun());
+    this.rigs.set('smg', isWeaponGlbLoaded('smg') ? this.buildGlbPlaceholder('smg') : this.buildSmg());
+    this.rigs.set('rifle', isWeaponGlbLoaded('rifle') ? this.buildGlbPlaceholder('rifle') : this.buildRifle());
+    this.attachWeaponGlbs();
 
     for (const [id, r] of this.rigs) {
       r.group.visible = id === this.activeId;
@@ -743,65 +746,117 @@ export class WeaponView {
     };
   }
 
-  /** GLB zaten önbellekteyse yedek pompalı geometrilerini hiç oluşturmadan hafif yer tutucu döndürür. */
-  private buildShotgunPlaceholder(): RigHandle {
+  /** GLB zaten önbellekteyse yedek prosedürel geometrileri oluşturmadan hafif yer tutucu döndürür. */
+  private buildGlbPlaceholder(id: WeaponId): RigHandle {
     const group = new THREE.Group();
     const dummyL = new THREE.Object3D();
     const dummyR = new THREE.Object3D();
+    const spec = GLB_RIG_SPECS[id];
     return {
       group,
-      muzzleLocal: new THREE.Vector3(0, 0.034, -0.68),
-      ejectLocal: new THREE.Vector3(0.035, 0.024, -0.025),
-      basePos: new THREE.Vector3(0.18, -0.165, -0.32),
-      adsPos: new THREE.Vector3(0, -0.068, -0.24),
-      flashScale: 1.45,
+      muzzleLocal: spec.muzzleLocal.clone(),
+      ejectLocal: spec.ejectLocal.clone(),
+      basePos: spec.basePos.clone(),
+      adsPos: spec.adsPos.clone(),
+      flashScale: spec.flashScale,
       leftHand: dummyL,
       leftRest: new THREE.Vector3(),
       leftRestRot: new THREE.Euler(),
       rightHand: dummyR,
+      isGlb: true,
+      weaponScale: 1.12,
     };
   }
 
-  /** Blender'dan üretilen S7 pompalı + eldivenli eller GLB'sini güvenli biçimde bağlar. */
-  attachShotgunGlb(): boolean {
-    if (this.shotgunGlbActive) return true;
-    const r = this.rigs.get('shotgun');
-    if (!r) return false;
-    const glb = cloneShotgunGlb(this.mats);
-    if (!glb || !glb.pump || !glb.leftHand || !glb.rightHand) return false;
+  /** Önbellekteki 4 V2 silah GLB'sini güvenli biçimde ilgili rig'lere bağlar. */
+  attachWeaponGlbs(): number {
+    let attached = 0;
+    for (const id of WEAPON_ORDER) {
+      if (this.glbActive.has(id)) continue;
+      const r = this.rigs.get(id);
+      if (!r) continue;
+      const glb = cloneWeaponGlb(id, this.mats);
+      if (!glb || !glb.leftHand || !glb.rightHand) continue;
 
-    // Yedek prosedürel çocukların geometrilerini ve paylaşılmayan materyallerini temizle (namlu parlaması/ışığı korunur)
-    for (const ch of [...r.group.children]) {
-      if (ch === this.flashGroup || ch === this.flashLight) continue;
-      ch.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
-        if (m.geometry && m.geometry !== this.shellGeo && m.geometry !== this.brassGeo) m.geometry.dispose();
-        const ml = Array.isArray(m.material) ? m.material : [m.material];
-        for (const mat of ml) {
-          if (mat && !this.sharedMats.has(mat) && mat !== this.shellMat && mat !== this.flashMat) mat.dispose();
+      // Yedek prosedürel çocukların geometrilerini ve paylaşılmayan materyallerini temizle
+      for (const ch of [...r.group.children]) {
+        if (ch === this.flashGroup || ch === this.flashLight) continue;
+        ch.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          if (m.geometry && m.geometry !== this.shellGeo && m.geometry !== this.brassGeo) m.geometry.dispose();
+          const ml = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of ml) {
+            if (mat && !this.sharedMats.has(mat) && mat !== this.shellMat && mat !== this.flashMat) mat.dispose();
+          }
+        });
+        r.group.remove(ch);
+      }
+
+      const spec = GLB_RIG_SPECS[id];
+      r.basePos.copy(spec.basePos);
+      r.adsPos.copy(spec.adsPos);
+      r.muzzleLocal.copy(spec.muzzleLocal);
+      r.ejectLocal.copy(spec.ejectLocal);
+      r.flashScale = spec.flashScale;
+
+      r.group.add(glb.root);
+      this.glbSkeletons.push(...glb.skeletons);
+      r.slide = glb.slide ?? undefined;
+      r.slideRestZ = glb.slide ? glb.slide.position.z : undefined;
+      r.mag = glb.mag ?? undefined;
+      r.magRest = glb.mag ? glb.mag.position.clone() : undefined;
+      r.pump = glb.pump ?? undefined;
+      r.pumpRestZ = glb.pump ? glb.pump.position.z : undefined;
+
+      if (id === 'shotgun') {
+        if (glb.shellMesh) {
+          r.shellMesh = glb.shellMesh;
+        } else {
+          const shellMesh = new THREE.Mesh(this.shellGeo, this.shellMat);
+          shellMesh.rotation.x = Math.PI / 2;
+          shellMesh.position.set(0, -0.06, -0.04);
+          const brassCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0088, 0.0088, 0.015, 10), this.mats.brass);
+          brassCap.position.y = -0.024;
+          shellMesh.add(brassCap);
+          shellMesh.visible = false;
+          r.group.add(shellMesh);
+          r.shellMesh = shellMesh;
         }
-      });
-      r.group.remove(ch);
+        r.shellMesh.visible = false;
+      } else {
+        r.shellMesh = undefined;
+      }
+
+      r.leftHand = glb.leftHand;
+      r.leftRest = glb.leftHand.position.clone();
+      r.leftRestRot = glb.leftHand.rotation.clone();
+      r.rightHand = glb.rightHand;
+      r.isGlb = true;
+      r.weaponScale = glb.weaponScale;
+
+      if (id === 'shotgun') {
+        this.shotgunLeftPos.copy(r.leftRest);
+        this.shotgunLeftInit = true;
+      }
+      this.glbActive.add(id);
+      attached++;
     }
-    r.group.add(glb.root);
-    this.shotgunSkeletons = glb.skeletons;
-    r.pump = glb.pump;
-    r.pumpRestZ = glb.pump.position.z;
-    r.shellMesh = glb.shellMesh ?? undefined;
-    if (r.shellMesh) r.shellMesh.visible = false;
-    r.leftHand = glb.leftHand;
-    r.leftRest = glb.leftHand.position.clone();
-    r.leftRestRot = glb.leftHand.rotation.clone();
-    r.rightHand = glb.rightHand;
-    this.shotgunLeftPos.copy(r.leftRest);
-    this.shotgunLeftInit = true;
-    this.shotgunGlbActive = true;
-    return true;
+    return attached;
+  }
+
+  /** Geriye dönük uyumluluk: mevcut çağıranlar için tüm GLB'leri bağlar. */
+  attachShotgunGlb(): boolean {
+    this.attachWeaponGlbs();
+    return this.glbActive.has('shotgun');
   }
 
   isUsingShotgunGlb(): boolean {
-    return this.shotgunGlbActive;
+    return this.glbActive.has('shotgun');
+  }
+
+  isUsingWeaponGlb(id: WeaponId): boolean {
+    return this.glbActive.has(id);
   }
 
   /** Ön shader derlemesi ve 64x64 GPU ısınma karesi için tüm silah + parlama + kovanları geçici görünür yapar. */
@@ -867,11 +922,22 @@ export class WeaponView {
       const m = o as THREE.Mesh;
       if (m.isMesh && m.geometry) m.geometry.dispose();
     });
-    disposeShotgunGlbInstance(this.shotgunSkeletons);
-    this.shotgunSkeletons = [];
-    // Prosedürel silahların (tabanca, SMG, tüfek) kendi geometrilerini ve paylaşılmayan materyallerini temizle
+    disposeWeaponGlbInstances(this.glbSkeletons);
+    this.glbSkeletons = [];
+    // Prosedürel silahların (GLB kullanmayanlar) kendi geometrilerini ve paylaşılmayan materyallerini temizle
     for (const [id, r] of this.rigs) {
-      if (id === 'shotgun' && this.shotgunGlbActive) continue;
+      if (this.glbActive.has(id)) {
+        // Sadece pompalı için sonradan eklediğimiz yedek shellMesh'i temizle
+        if (id === 'shotgun' && r.shellMesh && r.shellMesh.parent === r.group) {
+          r.shellMesh.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh && m.geometry && m.geometry !== this.shellGeo && m.geometry !== this.brassGeo) {
+              m.geometry.dispose();
+            }
+          });
+        }
+        continue;
+      }
       r.group.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
@@ -1007,17 +1073,21 @@ export class WeaponView {
     const targetLeftPos = r.leftRest.clone();
     const targetLeftRot = r.leftRestRot.clone();
 
+    const wScale = r.weaponScale ?? 1;
     if (r.pump && r.pumpRestZ !== undefined) {
       const pull = Math.sin(this.pumpAnim * Math.PI) * 0.095;
-      r.pump.position.z = r.pumpRestZ + pull;
+      r.pump.position.z = r.pumpRestZ + pull / (r.isGlb ? wScale : 1);
       targetLeftPos.z = r.leftRest.z + pull;
       targetLeftPos.y = r.leftRest.y - pull * 0.03;
-      targetLeftRot.x = r.leftRestRot.x - pull * 0.65;
+      if (!r.isGlb) {
+        targetLeftRot.x = r.leftRestRot.x - pull * 0.65;
+      }
     }
 
     if (r.slide) {
       const slideLock = weapon.slideLocked ? 0.044 : 0;
-      r.slide.position.z = -0.042 + Math.max(this.slideKick, slideLock);
+      const baseSlideZ = r.slideRestZ ?? -0.042;
+      r.slide.position.z = baseSlideZ + Math.max(this.slideKick, slideLock) / (r.isGlb ? wScale : 1);
     }
 
     // Görünür şarjör / fişek değiştirme animasyonu (el gerçekten şarjörü çıkarıp takar)
@@ -1027,60 +1097,103 @@ export class WeaponView {
         const dur = weapon.spec.reloadDuration;
         const outT = weapon.spec.magOutAt;
         const inT = weapon.spec.magInAt;
-        if (t < outT) {
-          const p = smooth(t / outT);
-          rx += p * -0.18; ry += p * 0.34; rz += p * -0.32; oy += p * 0.02;
-          targetLeftPos.set(
-            THREE.MathUtils.lerp(r.leftRest.x, r.magRest.x - 0.016, p),
-            THREE.MathUtils.lerp(r.leftRest.y, r.magRest.y - 0.045, p),
-            THREE.MathUtils.lerp(r.leftRest.z, r.magRest.z + 0.012, p),
-          );
-        } else if (t < (outT + inT) * 0.5) {
-          const p = smooth((t - outT) / Math.max(0.01, (inT - outT) * 0.5));
-          rx += -0.18; ry += 0.34; rz += -0.32; oy += 0.02;
-          r.mag.position.y = r.magRest.y - p * 0.24;
-          targetLeftPos.set(r.magRest.x - 0.016, r.magRest.y - 0.045 - p * 0.24, r.magRest.z + 0.02);
-        } else if (t < inT) {
-          const p = smooth((t - (outT + inT) * 0.5) / Math.max(0.01, (inT - outT) * 0.5));
-          rx += -0.18; ry += 0.34; rz += -0.32; oy += 0.02 + (p > 0.88 ? 0.012 : 0);
-          r.mag.position.y = r.magRest.y - 0.24 + p * 0.24;
-          targetLeftPos.set(r.magRest.x - 0.016, r.magRest.y - 0.285 + p * 0.24, r.magRest.z + 0.02);
-        } else {
-          const p = smooth((t - inT) / Math.max(0.01, dur - inT));
-          rx += -0.18 * (1 - p); ry += 0.34 * (1 - p); rz += -0.32 * (1 - p); oy += 0.02 * (1 - p);
-          if (r.slide && p < 0.55) {
-            r.slide.position.z = -0.042 + Math.sin((p / 0.55) * Math.PI) * 0.046;
+        const magDrop = r.isGlb ? 0.22 / wScale : 0.24;
+        if (r.isGlb) {
+          if (t < outT) {
+            const p = smooth(t / outT);
+            rx += p * -0.18; ry += p * 0.34; rz += p * -0.32; oy += p * 0.02;
+            targetLeftPos.set(r.leftRest.x, r.leftRest.y - 0.03 * p, r.leftRest.z + 0.01 * p);
+          } else if (t < (outT + inT) * 0.5) {
+            const p = smooth((t - outT) / Math.max(0.01, (inT - outT) * 0.5));
+            rx += -0.18; ry += 0.34; rz += -0.32; oy += 0.02;
+            r.mag.position.y = r.magRest.y - p * magDrop;
+            targetLeftPos.set(r.leftRest.x, r.leftRest.y - 0.03 - p * 0.14, r.leftRest.z + 0.01 + p * 0.02);
+          } else if (t < inT) {
+            const p = smooth((t - (outT + inT) * 0.5) / Math.max(0.01, (inT - outT) * 0.5));
+            rx += -0.18; ry += 0.34; rz += -0.32; oy += 0.02 + (p > 0.88 ? 0.012 : 0);
+            r.mag.position.y = r.magRest.y - magDrop + p * magDrop;
+            targetLeftPos.set(r.leftRest.x, r.leftRest.y - 0.17 + p * 0.14, r.leftRest.z + 0.03 - p * 0.01);
+          } else {
+            const p = smooth((t - inT) / Math.max(0.01, dur - inT));
+            rx += -0.18 * (1 - p); ry += 0.34 * (1 - p); rz += -0.32 * (1 - p); oy += 0.02 * (1 - p);
+            if (r.slide && p < 0.55) {
+              const baseSlideZ = r.slideRestZ ?? -0.042;
+              r.slide.position.z = baseSlideZ + Math.sin((p / 0.55) * Math.PI) * 0.046 / wScale;
+            }
+            targetLeftPos.set(
+              r.leftRest.x,
+              r.leftRest.y - 0.03 * (1 - p),
+              r.leftRest.z + 0.02 * (1 - p),
+            );
           }
-          targetLeftPos.set(
-            THREE.MathUtils.lerp(r.magRest.x - 0.016, r.leftRest.x, p),
-            THREE.MathUtils.lerp(r.magRest.y, r.leftRest.y, p),
-            THREE.MathUtils.lerp(r.magRest.z + 0.02, r.leftRest.z, p),
-          );
+        } else {
+          if (t < outT) {
+            const p = smooth(t / outT);
+            rx += p * -0.18; ry += p * 0.34; rz += p * -0.32; oy += p * 0.02;
+            targetLeftPos.set(
+              THREE.MathUtils.lerp(r.leftRest.x, r.magRest.x - 0.016, p),
+              THREE.MathUtils.lerp(r.leftRest.y, r.magRest.y - 0.045, p),
+              THREE.MathUtils.lerp(r.leftRest.z, r.magRest.z + 0.012, p),
+            );
+          } else if (t < (outT + inT) * 0.5) {
+            const p = smooth((t - outT) / Math.max(0.01, (inT - outT) * 0.5));
+            rx += -0.18; ry += 0.34; rz += -0.32; oy += 0.02;
+            r.mag.position.y = r.magRest.y - p * magDrop;
+            targetLeftPos.set(r.magRest.x - 0.016, r.magRest.y - 0.045 - p * 0.24, r.magRest.z + 0.02);
+          } else if (t < inT) {
+            const p = smooth((t - (outT + inT) * 0.5) / Math.max(0.01, (inT - outT) * 0.5));
+            rx += -0.18; ry += 0.34; rz += -0.32; oy += 0.02 + (p > 0.88 ? 0.012 : 0);
+            r.mag.position.y = r.magRest.y - magDrop + p * magDrop;
+            targetLeftPos.set(r.magRest.x - 0.016, r.magRest.y - 0.285 + p * 0.24, r.magRest.z + 0.02);
+          } else {
+            const p = smooth((t - inT) / Math.max(0.01, dur - inT));
+            rx += -0.18 * (1 - p); ry += 0.34 * (1 - p); rz += -0.32 * (1 - p); oy += 0.02 * (1 - p);
+            if (r.slide && p < 0.55) {
+              r.slide.position.z = -0.042 + Math.sin((p / 0.55) * Math.PI) * 0.046;
+            }
+            targetLeftPos.set(
+              THREE.MathUtils.lerp(r.magRest.x - 0.016, r.leftRest.x, p),
+              THREE.MathUtils.lerp(r.magRest.y, r.leftRest.y, p),
+              THREE.MathUtils.lerp(r.magRest.z + 0.02, r.leftRest.z, p),
+            );
+          }
         }
       } else if (weapon.spec.reloadMode === 'shell' && r.shellMesh) {
         const ph = weapon.shellPhase;
+        const shellTarget = r.isGlb
+          ? new THREE.Vector3(r.leftRest.x + 0.02, r.leftRest.y - 0.09, r.leftRest.z + 0.20)
+          : new THREE.Vector3(-0.024, -0.125, -0.035);
+        const shellEndTarget = r.isGlb
+          ? new THREE.Vector3(r.leftRest.x + 0.02, r.leftRest.y - 0.07, r.leftRest.z + 0.20)
+          : new THREE.Vector3(-0.024, -0.105, -0.035);
         if (ph === 'start') {
           const p = smooth(weapon.shellTimer / weapon.spec.shellStart);
           rz += p * 0.34; rx += p * 0.12; oy += p * 0.025;
-          targetLeftPos.lerpVectors(r.leftRest, new THREE.Vector3(-0.024, -0.125, -0.035), p);
-          targetLeftRot.set(r.leftRestRot.x + p * 0.25, r.leftRestRot.y + p * 0.2, r.leftRestRot.z - p * 0.35);
+          targetLeftPos.lerpVectors(r.leftRest, shellTarget, p);
+          if (!r.isGlb) {
+            targetLeftRot.set(r.leftRestRot.x + p * 0.25, r.leftRestRot.y + p * 0.2, r.leftRestRot.z - p * 0.35);
+          }
         } else if (ph === 'insert') {
           const p = smooth(weapon.shellTimer / weapon.spec.shellStep);
           rz += 0.34; rx += 0.12; oy += 0.025 + (p > 0.85 ? 0.01 : 0);
           r.shellMesh.visible = true;
           const up = Math.sin(p * Math.PI);
           r.shellMesh.position.set(-0.01 * (1 - p), -0.105 + p * 0.095, -0.035);
-          targetLeftPos.set(-0.024, -0.125 + up * 0.095, -0.035);
-          targetLeftRot.set(r.leftRestRot.x + 0.25, r.leftRestRot.y + 0.2, r.leftRestRot.z - 0.35);
+          targetLeftPos.set(shellTarget.x, shellTarget.y + up * 0.095, shellTarget.z);
+          if (!r.isGlb) {
+            targetLeftRot.set(r.leftRestRot.x + 0.25, r.leftRestRot.y + 0.2, r.leftRestRot.z - 0.35);
+          }
         } else if (ph === 'end') {
           const p = smooth(weapon.shellTimer / weapon.spec.shellEnd);
           rz += 0.34 * (1 - p); rx += 0.12 * (1 - p); oy += 0.025 * (1 - p);
-          targetLeftPos.lerpVectors(new THREE.Vector3(-0.024, -0.105, -0.035), r.leftRest, p);
-          targetLeftRot.set(
-            r.leftRestRot.x + 0.25 * (1 - p),
-            r.leftRestRot.y + 0.2 * (1 - p),
-            r.leftRestRot.z - 0.35 * (1 - p),
-          );
+          targetLeftPos.lerpVectors(shellEndTarget, r.leftRest, p);
+          if (!r.isGlb) {
+            targetLeftRot.set(
+              r.leftRestRot.x + 0.25 * (1 - p),
+              r.leftRestRot.y + 0.2 * (1 - p),
+              r.leftRestRot.z - 0.35 * (1 - p),
+            );
+          }
         }
       }
     }
@@ -1139,3 +1252,40 @@ function smooth(x: number): number {
   const c = Math.max(0, Math.min(1, x));
   return c * c * (3 - 2 * c);
 }
+
+const GLB_RIG_SPECS: Record<WeaponId, {
+  basePos: THREE.Vector3;
+  adsPos: THREE.Vector3;
+  muzzleLocal: THREE.Vector3;
+  ejectLocal: THREE.Vector3;
+  flashScale: number;
+}> = {
+  pistol: {
+    basePos: new THREE.Vector3(0.098, -0.104, -0.232),
+    adsPos: new THREE.Vector3(0, -0.049, -0.185),
+    muzzleLocal: new THREE.Vector3(0, 0.025, -0.195),
+    ejectLocal: new THREE.Vector3(0.022, 0.025, -0.063),
+    flashScale: 0.88,
+  },
+  shotgun: {
+    basePos: new THREE.Vector3(0.110, -0.108, -0.260),
+    adsPos: new THREE.Vector3(0, -0.052, -0.210),
+    muzzleLocal: new THREE.Vector3(0, 0.027, -0.810),
+    ejectLocal: new THREE.Vector3(0.028, 0.020, -0.081),
+    flashScale: 1.65,
+  },
+  smg: {
+    basePos: new THREE.Vector3(0.106, -0.106, -0.240),
+    adsPos: new THREE.Vector3(0, -0.087, -0.185),
+    muzzleLocal: new THREE.Vector3(0, 0.016, -0.465),
+    ejectLocal: new THREE.Vector3(0.028, 0.014, -0.090),
+    flashScale: 0.92,
+  },
+  rifle: {
+    basePos: new THREE.Vector3(0.112, -0.108, -0.252),
+    adsPos: new THREE.Vector3(0, -0.088, -0.185),
+    muzzleLocal: new THREE.Vector3(0, 0.018, -0.705),
+    ejectLocal: new THREE.Vector3(0.026, 0.018, -0.076),
+    flashScale: 1.25,
+  },
+};

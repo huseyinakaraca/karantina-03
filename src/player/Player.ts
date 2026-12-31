@@ -99,13 +99,14 @@ export class Player {
     if (!this.alive) return { dYaw: 0, dPitch: 0 };
     const mult = this.ads ? 0.55 : 1;
     const scale = 0.0021 * sensitivity * mult;
+    const clampedDy = Math.max(-220, Math.min(220, dy));
     const dYaw = -dx * scale;
     const prevPitch = this.pitch;
     this.yaw += dYaw;
-    this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch - dy * scale));
+    this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch - clampedDy * scale));
     const dPitch = this.pitch - prevPitch;
     this.swayYaw = THREE.MathUtils.clamp(this.swayYaw - dx * 0.00042, -0.036, 0.036);
-    this.swayPitch = THREE.MathUtils.clamp(this.swayPitch - dy * 0.00042, -0.03, 0.03);
+    this.swayPitch = THREE.MathUtils.clamp(this.swayPitch - clampedDy * 0.00042, -0.03, 0.03);
     return { dYaw, dPitch };
   }
 

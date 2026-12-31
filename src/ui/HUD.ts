@@ -192,7 +192,7 @@ export class HUD {
         <div class="panel">
           <div class="tag">DURAKLATILDI</div>
           <h2>SEKTÖR-7</h2>
-          <p class="desc" id="pause-lock-notice" style="display:none;color:#ffb84d;margin-bottom:12px">Oyunu ayrı bir Chrome penceresinde aç: http://127.0.0.1:5188/</p>
+          <p class="desc" id="pause-lock-notice" style="display:none;color:#ffb84d;margin-bottom:12px"></p>
           <div class="btn-col">
             <button class="btn primary" id="btn-resume">Devam Et</button>
             <button class="btn" id="btn-pause-settings">Ayarlar</button>
@@ -678,6 +678,12 @@ export class HUD {
 
   setLockRetryPrompt(show: boolean): void {
     this.pauseLockNotice.style.display = show ? '' : 'none';
+    if (show) {
+      const url = typeof window !== 'undefined' ? window.location.href : '';
+      this.pauseLockNotice.textContent = `Fare kilidi alınamadı. Devam Et’e tekrar tıkla veya oyunu ayrı bir Chrome penceresinde aç: ${url}`;
+    } else {
+      this.pauseLockNotice.textContent = '';
+    }
     this.pauseResumeBtn.textContent = 'Devam Et';
   }
 

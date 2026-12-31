@@ -414,7 +414,8 @@ export class Level {
           vUv = uv;
           vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
           vNormalView = normalize(normalMatrix * normal);
-          vViewDir = normalize(-mvPos.xyz);
+          vec3 vDir = -mvPos.xyz;
+          vViewDir = length(vDir) > 1e-4 ? normalize(vDir) : vec3(0.0, 0.0, 1.0);
           gl_Position = projectionMatrix * mvPos;
         }
       `,
@@ -426,7 +427,7 @@ export class Level {
         varying vec3 vNormalView;
         varying vec3 vViewDir;
         void main() {
-          float fresnel = pow(abs(dot(vNormalView, vViewDir)), 1.65);
+          float fresnel = pow(max(abs(dot(vNormalView, vViewDir)), 1e-4), 1.65);
           float vFade = smoothstep(0.0, 0.85, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
           float dust = 0.88 + 0.12 * sin(vUv.y * 18.0 - uTime * 1.1 + vUv.x * 12.0);
           float a = uOpacity * fresnel * vFade * dust;
@@ -1323,10 +1324,11 @@ export class Level {
           vec3 n1 = uHasNormal > 0.5 ? texture2D(uNormalMap, uv1).xyz * 2.0 - 1.0 : vec3(sin(uv1.x * 16.0), cos(uv1.y * 16.0), 1.0) * 0.2;
           vec3 n2 = uHasNormal > 0.5 ? texture2D(uNormalMap, uv2).xyz * 2.0 - 1.0 : vec3(cos(uv2.x * 14.0), sin(uv2.y * 14.0), 1.0) * 0.2;
           vec3 n = normalize(vec3((n1.xy + n2.xy) * 0.62, 1.0));
-          vec3 viewDir = normalize(cameraPosition - vWorldPos);
-          float fresnel = pow(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 3.0);
+          vec3 toCam = cameraPosition - vWorldPos;
+          vec3 viewDir = length(toCam) > 1e-4 ? normalize(toCam) : vec3(0.0, 1.0, 0.0);
+          float fresnel = pow(max(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 1e-4), 3.0);
           vec3 halfDir = normalize(normalize(vec3(0.2, 1.0, -0.15)) + viewDir);
-          float spec = pow(max(dot(n.xzy, halfDir), 0.0), 48.0);
+          float spec = pow(max(dot(n.xzy, halfDir), 1e-4), 48.0);
           float dCenter = length(vUv - vec2(0.52, 0.48));
           float ripple = 0.5 + 0.5 * sin(dCenter * 22.0 - uTime * 3.8 + n.x * 3.2);
           // Doğal organik elektrik kıvılcımı (düzenli nokta ızgarası yerine ince kırıklı şerit)

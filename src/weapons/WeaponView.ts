@@ -106,11 +106,12 @@ export class WeaponView {
     this.shellMat = new THREE.MeshStandardMaterial({ color: 0xb2221a, roughness: 0.42, metalness: 0.08 });
 
     // Kısa menzilli 1. şahıs silah/eldiven ışık seti (kenarları şekillendirir, koyu eldiven/metali patlatmaz)
-    this.keyLight = new THREE.PointLight(0xd2e4f0, 0.26, 0.95, 1.6);
+    // decay=1.0: yakın kovan/duvar geçişlerinde float16 (HalfFloatType) 1/d^2 taşmasını önler.
+    this.keyLight = new THREE.PointLight(0xd2e4f0, 0.26, 0.95, 1.0);
     this.keyLight.position.set(-0.28, 0.30, -0.04);
-    this.rimLight = new THREE.PointLight(0xffdfb8, 0.18, 0.85, 1.8);
-    this.rimLight.position.set(0.30, 0.08, -0.24);
-    this.underFill = new THREE.PointLight(0x88a4b2, 0.10, 0.75, 1.8);
+    this.rimLight = new THREE.PointLight(0xffdfb8, 0.18, 0.85, 1.0);
+    this.rimLight.position.set(0.42, 0.36, -0.14);
+    this.underFill = new THREE.PointLight(0x88a4b2, 0.10, 0.75, 1.0);
     this.underFill.position.set(0.0, -0.28, -0.10);
     this.lightsGroup.add(this.keyLight, this.rimLight, this.underFill);
 

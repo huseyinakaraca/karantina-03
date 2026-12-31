@@ -21,7 +21,7 @@ export function applyWallBreakupShader(mat: THREE.MeshStandardMaterial, key: str
       .replace('#include <common>', '#include <common>\nvarying vec3 vS7WorldPos;\nvarying vec3 vS7WorldNormal;')
       .replace(
         '#include <worldpos_vertex>',
-        '#include <worldpos_vertex>\nvS7WorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvS7WorldNormal = normalize(mat3(modelMatrix) * objectNormal);',
+        '#include <worldpos_vertex>\nvS7WorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvec3 s7RawN = mat3(modelMatrix) * objectNormal;\nvS7WorldNormal = length(s7RawN) > 1e-4 ? normalize(s7RawN) : vec3(0.0, 1.0, 0.0);',
       );
 
     shader.fragmentShader = shader.fragmentShader

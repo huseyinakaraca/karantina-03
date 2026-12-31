@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import {
+  BlendFunction,
   BloomEffect,
   BrightnessContrastEffect,
+  Effect,
   EffectComposer,
   EffectPass,
   HueSaturationEffect,
@@ -14,6 +16,28 @@ import { N8AOPostPass } from 'n8ao';
 import type { EffectsQuality, GraphicsProfile } from '../save/Save';
 
 export type PostFxMode = 'off' | 'medium' | 'high';
+
+/**
+ * BloomEffect (mipmapBlur) öncesi HalfFloatType (float16) tamponundaki
+ * NaN / Infinity / negatif değerleri sıfırlar ve sonlu HDR parlamayı 12.0 ile sınırlar.
+ */
+class HdrSanitizeEffect extends Effect {
+  constructor() {
+    super(
+      'HdrSanitizeEffect',
+      `
+      void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+        vec3 c = inputColor.rgb;
+        c.r = (c.r >= 0.0 && c.r <= 65000.0) ? min(c.r, 12.0) : 0.0;
+        c.g = (c.g >= 0.0 && c.g <= 65000.0) ? min(c.g, 12.0) : 0.0;
+        c.b = (c.b >= 0.0 && c.b <= 65000.0) ? min(c.b, 12.0) : 0.0;
+        outputColor = vec4(c, inputColor.a);
+      }
+      `,
+      { blendFunction: BlendFunction.SET },
+    );
+  }
+}
 
 /**
  * Grafik profiline bağlı Post-Processing yöneticisi:
@@ -114,6 +138,9 @@ export class PostFX {
     const toneMapping = new ToneMappingEffect({
       mode: ToneMappingMode.ACES_FILMIC,
     });
+
+    // Bloom mipmapBlur piramidi NaN/Infinity yaymasın diye HDR tamponunu temizle
+    composer.addPass(new EffectPass(camera, new HdrSanitizeEffect()));
 
     composer.addPass(
       new EffectPass(camera, bloom, colorContrast, colorGrade, vignette, toneMapping),

@@ -160,8 +160,8 @@ export class Materials {
     this.glove = std(glove, { color: 0xcbd2d6, roughness: 0.92, metalness: 0.02 }, 1.15);
     this.sleeve = new THREE.MeshStandardMaterial({ color: 0x2b4b46, roughness: 0.94, metalness: 0 });
     this.glass = new THREE.MeshPhysicalMaterial({
-      color: 0xb8d4d8, map: crackedGlassTexture(), transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0,
-      side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 0.4,
+      color: 0xb8d4d8, map: crackedGlassTexture(), transparent: true, opacity: 0.24, roughness: 0.08, metalness: 0,
+      side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 0.28,
     });
     // İşlenmiş koyu silah çeliği (ince işleme izleri + sınırlı kenar aşınması), eloksallı alaşım ve mat eldiven kumaşı
     const metalTex = this.buildMachinedMetalTextures(aniso);
@@ -193,8 +193,18 @@ export class Materials {
     this.rubber = new THREE.MeshStandardMaterial({ color: 0x282d31, roughness: 0.92, metalness: 0.02 });
     this.pipe = new THREE.MeshStandardMaterial({ color: 0x6a7378, roughness: 0.55, metalness: 0.7 });
     this.trayMetal = new THREE.MeshStandardMaterial({ color: 0x4a5052, roughness: 0.5, metalness: 0.85 });
-    this.lineYellow = new THREE.MeshStandardMaterial({ color: 0xb8901c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    this.lineWhite = new THREE.MeshStandardMaterial({ color: 0x9aa0a2, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.lineYellow = new THREE.MeshStandardMaterial({
+      color: 0xb8901c, roughness: 0.74, metalness: 0.02,
+      normalMap: floor.normalMap, normalScale: new THREE.Vector2(0.32, 0.32),
+      transparent: true, opacity: 0.88,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    });
+    this.lineWhite = new THREE.MeshStandardMaterial({
+      color: 0x9aa0a2, roughness: 0.74, metalness: 0.02,
+      normalMap: floor.normalMap, normalScale: new THREE.Vector2(0.32, 0.32),
+      transparent: true, opacity: 0.84,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    });
     this.paintRed = new THREE.MeshStandardMaterial({ color: 0x7a1514, roughness: 0.55, metalness: 0.3 });
     this.cable = new THREE.MeshStandardMaterial({ color: 0x101112, roughness: 0.6, metalness: 0.1 });
   }

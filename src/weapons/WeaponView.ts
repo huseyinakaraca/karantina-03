@@ -107,11 +107,11 @@ export class WeaponView {
 
     // Kısa menzilli 1. şahıs silah/eldiven ışık seti (kenarları şekillendirir, koyu eldiven/metali patlatmaz)
     // decay=1.0: yakın kovan/duvar geçişlerinde float16 (HalfFloatType) 1/d^2 taşmasını önler.
-    this.keyLight = new THREE.PointLight(0xd2e4f0, 0.26, 0.95, 1.0);
+    this.keyLight = new THREE.PointLight(0xd2e4f0, 0.56, 1.05, 1.0);
     this.keyLight.position.set(-0.28, 0.30, -0.04);
-    this.rimLight = new THREE.PointLight(0xffdfb8, 0.18, 0.85, 1.0);
+    this.rimLight = new THREE.PointLight(0xffdfb8, 0.34, 0.95, 1.0);
     this.rimLight.position.set(0.42, 0.36, -0.14);
-    this.underFill = new THREE.PointLight(0x88a4b2, 0.10, 0.75, 1.0);
+    this.underFill = new THREE.PointLight(0x88a4b2, 0.26, 0.85, 1.0);
     this.underFill.position.set(0.0, -0.28, -0.10);
     this.lightsGroup.add(this.keyLight, this.rimLight, this.underFill);
 
@@ -156,9 +156,9 @@ export class WeaponView {
 
   /** Silah ışıklarını NUM_POINT_LIGHTS değiştirmeden (visible=true tutarak) açıp kapatır. */
   setLightsActive(on: boolean): void {
-    this.keyLight.intensity = on ? 0.26 : 0;
-    this.rimLight.intensity = on ? 0.18 : 0;
-    this.underFill.intensity = on ? 0.10 : 0;
+    this.keyLight.intensity = on ? 0.56 : 0;
+    this.rimLight.intensity = on ? 0.34 : 0;
+    this.underFill.intensity = on ? 0.26 : 0;
     if (!on) this.flashLight.intensity = 0;
   }
 

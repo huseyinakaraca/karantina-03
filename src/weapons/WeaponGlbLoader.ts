@@ -331,3 +331,63 @@ export function cloneWeaponGlb(id: WeaponId, mats: Materials): WeaponGlbInstance
     skeletons,
   };
 }
+
+/**
+ * Önbellekteki s7-shotgun-v2.glb'den kol/el/iskelet düğümlerini dışarıda bırakarak
+ * yalnızca silah gövdesinden oluşan hafif bir dünya (pickup) modeli klonlar.
+ */
+export function cloneShotgunWorldModel(mats?: Materials): THREE.Group | null {
+  const src = cachedScenes.get('shotgun');
+  if (!src) return null;
+  const gunNode = src.getObjectByName(ROOT_NAMES.shotgun);
+  if (!gunNode) return null;
+
+  const wrapper = new THREE.Group();
+  wrapper.name = 'S7_Shotgun_WorldPickup';
+  const gunClone = gunNode.clone(true);
+
+  const armPrefixes = ['S7_Arms', 'S7_Hand', 'Hand_', 'Wrist_', 'Forearm_', 'Index_', 'Middle_', 'Pinky_', 'Ring_', 'Thumb_', 'S7_ReloadShell'];
+  const toRemove: THREE.Object3D[] = [];
+  gunClone.traverse((obj) => {
+    if (obj === gunClone) return;
+    if (armPrefixes.some((p) => obj.name.startsWith(p))) {
+      toRemove.push(obj);
+    }
+  });
+  for (const r of toRemove) r.parent?.remove(r);
+
+  const envMap = mats?.gunSteel.envMap ?? null;
+  gunClone.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.frustumCulled = true;
+    if (m.material) {
+      const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
+      if (mat?.isMeshStandardMaterial) {
+        const cm = mat.clone();
+        if (envMap && cm.name !== 'S7_MattePolymer' && cm.name !== 'S7_GripRubber') {
+          cm.envMap = envMap;
+          cm.envMapIntensity = 0.55;
+        }
+        if (cm.name === 'S7_FrontBead') {
+          cm.emissive = new THREE.Color(0xff3818);
+          cm.emissiveIntensity = 1.6;
+        }
+        m.material = cm;
+      }
+    }
+  });
+
+  // Gerçekçi yerleştirme: yan yatmış, hafif eğik pozisyona göre merkezle ve altını Y=0'a oturt
+  wrapper.add(gunClone);
+  gunClone.rotation.set(0, 0, Math.PI / 2 - 0.14);
+  wrapper.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(wrapper);
+  const c = b.getCenter(new THREE.Vector3());
+  gunClone.position.x -= c.x;
+  gunClone.position.z -= c.z;
+  gunClone.position.y -= b.min.y;
+  return wrapper;
+}

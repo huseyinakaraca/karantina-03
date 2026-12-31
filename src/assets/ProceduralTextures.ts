@@ -203,36 +203,63 @@ export function woodPainter(seed = 5): (u: number, v: number) => Texel {
   };
 }
 
-/** Çatlak cam dokusu: alfa kanalında çatlaklar. */
+/** Çatlak cam dokusu: tek darbe merkezi, kenarlara doğru sönümlenen gerçekçi çatlaklar. */
 export function crackedGlassTexture(): THREE.CanvasTexture {
   const [c, ctx] = canvas(1024);
   ctx.clearRect(0, 0, 1024, 1024);
   let s = 12345; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const cx = 300, cy = 420;
-  ctx.strokeStyle = 'rgba(220,235,240,0.75)'; ctx.lineCap = 'round';
+
+  // Çok hafif kenar tozu (camın arkasındaki düşman ve tabelalar net okunur)
+  const edge = ctx.createRadialGradient(512, 512, 260, 512, 512, 680);
+  edge.addColorStop(0, 'rgba(180,200,205,0)');
+  edge.addColorStop(1, 'rgba(120,140,145,0.16)');
+  ctx.fillStyle = edge;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Tek darbe yıldızı (orta-sol bölme içinde kalır, çerçeveye taşmaz)
+  const cx = 335, cy = 465;
+  ctx.lineCap = 'round';
   const crack = (x: number, y: number, ang: number, len: number, w: number, depth: number) => {
-    ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x, y);
     let px = x, py = y;
-    const seg = Math.max(2, Math.floor(len / 28));
+    const seg = Math.max(3, Math.floor(len / 22));
     for (let i = 0; i < seg; i++) {
-      ang += (rnd() - 0.5) * 0.5; const l = len / seg;
-      px += Math.cos(ang) * l; py += Math.sin(ang) * l; ctx.lineTo(px, py);
-      if (depth > 0 && rnd() < 0.28) {
-        ctx.stroke(); crack(px, py, ang + (rnd() < 0.5 ? 1 : -1) * (0.5 + rnd() * 0.7), len * 0.45, w * 0.6, depth - 1);
-        ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(px, py);
+      const t = 1 - i / seg;
+      ang += (rnd() - 0.5) * 0.36;
+      const l = (len / seg) * (0.75 + rnd() * 0.5);
+      const nx = Math.min(540, Math.max(96, px + Math.cos(ang) * l));
+      const ny = Math.min(890, Math.max(120, py + Math.sin(ang) * l));
+      ctx.strokeStyle = `rgba(210,228,235,${(0.62 * t + 0.08).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.6, w * t);
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny); ctx.stroke();
+      if (depth > 0 && i > 0 && i < seg - 1 && rnd() < 0.25) {
+        crack(nx, ny, ang + (rnd() < 0.5 ? 1 : -1) * (0.45 + rnd() * 0.55), len * 0.36 * t, w * 0.65, depth - 1);
       }
+      px = nx; py = ny;
     }
-    ctx.stroke();
   };
-  for (let i = 0; i < 16; i++) crack(cx, cy, (i / 16) * Math.PI * 2 + rnd() * 0.3, 260 + rnd() * 420, 2.2, 2);
-  for (let r = 40; r < 340; r += 55) { // eş merkezli halkalar
-    ctx.lineWidth = 1.2; ctx.beginPath();
-    for (let a = 0; a <= 6.4; a += 0.28) { const rr = r * (1 + (rnd() - 0.5) * 0.12); const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr; a === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
-    ctx.stroke();
+  for (let i = 0; i < 9; i++) {
+    crack(cx, cy, (i / 9) * Math.PI * 2 + (rnd() - 0.5) * 0.32, 95 + rnd() * 145, 2.0, 1);
   }
-  ctx.fillStyle = 'rgba(200,220,225,0.35)'; ctx.beginPath(); ctx.arc(cx, cy, 14, 0, 7); ctx.fill();
-  // ikinci küçük çatlak
-  for (let i = 0; i < 7; i++) crack(820, 200, rnd() * 6.28, 120 + rnd() * 160, 1.6, 1);
+  // Darbe çevresi küçük halka
+  ctx.strokeStyle = 'rgba(220,235,240,0.48)';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  for (let a = 0; a <= Math.PI * 2 + 0.3; a += 0.42) {
+    const rr = 22 + rnd() * 12;
+    const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+    a === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(210,228,234,0.34)';
+  ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fill();
+
+  // Diğer bölmelerde sadece çok ince 2 çizik
+  ctx.strokeStyle = 'rgba(200,220,228,0.14)';
+  ctx.lineWidth = 0.9;
+  for (const [x1, y1, x2, y2] of [[690, 260, 745, 315], [840, 620, 885, 650]]) {
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
@@ -245,11 +272,23 @@ export function signTexture(title: string, sub: string, style: SignStyle, w = 51
   ctx.fillStyle = style.bg; ctx.fillRect(0, 0, c.width, c.height);
   ctx.strokeStyle = style.border ?? style.fg; ctx.lineWidth = 8; ctx.strokeRect(14, 14, c.width - 28, c.height - 28);
   ctx.fillStyle = style.fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = `700 ${Math.floor(c.height * (sub ? 0.4 : 0.5))}px "Arial Narrow", Arial, sans-serif`;
-  ctx.fillText(title, c.width / 2, sub ? c.height * 0.38 : c.height / 2, c.width - 60);
+  const maxW = c.width - 72;
+  let titlePx = Math.floor(c.height * (sub ? 0.36 : 0.46));
+  ctx.font = `700 ${titlePx}px "Segoe UI", Arial, sans-serif`;
+  while (titlePx > 18 && ctx.measureText(title).width > maxW) {
+    titlePx -= 2;
+    ctx.font = `700 ${titlePx}px "Segoe UI", Arial, sans-serif`;
+  }
+  ctx.fillText(title, c.width / 2, sub ? c.height * 0.37 : c.height / 2);
   if (sub) {
-    ctx.font = `500 ${Math.floor(c.height * 0.2)}px Arial, sans-serif`; ctx.fillStyle = style.sub ?? style.fg;
-    ctx.fillText(sub, c.width / 2, c.height * 0.74, c.width - 60);
+    let subPx = Math.floor(c.height * 0.19);
+    ctx.font = `500 ${subPx}px "Segoe UI", Arial, sans-serif`;
+    while (subPx > 12 && ctx.measureText(sub).width > maxW) {
+      subPx -= 1;
+      ctx.font = `500 ${subPx}px "Segoe UI", Arial, sans-serif`;
+    }
+    ctx.fillStyle = style.sub ?? style.fg;
+    ctx.fillText(sub, c.width / 2, c.height * 0.74);
   }
   // aşınma (hızlı 2B efekt)
   let s = 918273;
@@ -436,20 +475,35 @@ export function decalTexture(kind: DecalKind): THREE.CanvasTexture {
       ctx.fill();
     }
   } else if (kind === 'blood_drag') {
-    for (let s = 0; s < 5; s++) {
-      const y0 = 64 + s * 28 + (rnd(s) - 0.5) * 14;
-      const g = ctx.createLinearGradient(12, y0, 244, y0);
-      g.addColorStop(0, 'rgba(68, 8, 10, 0)');
-      g.addColorStop(0.18, 'rgba(76, 8, 10, 0.82)');
-      g.addColorStop(0.75, 'rgba(58, 6, 8, 0.45)');
-      g.addColorStop(1, 'rgba(48, 4, 6, 0)');
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 10 + rnd(s + 9) * 14;
-      ctx.lineCap = 'round';
+    // Düzensiz organik kan sürüklenme lekesi (paralel çizgi yapaylığı yok)
+    for (let i = 0; i < 18; i++) {
+      const t = i / 17;
+      const x = 32 + t * 190 + (rnd(i * 1.7) - 0.5) * 26;
+      const y = 128 + (rnd(i * 2.9) - 0.5) * 44 * (1 - t * 0.35);
+      const rx = 18 + rnd(i * 3.3) * 32 * (1 - t * 0.45);
+      const ry = 10 + rnd(i * 4.7) * 24 * (1 - t * 0.35);
+      const g = ctx.createRadialGradient(x, y, rx * 0.08, x, y, Math.max(rx, ry));
+      g.addColorStop(0, `rgba(64, 7, 9, ${(0.72 * (1 - t * 0.45)).toFixed(3)})`);
+      g.addColorStop(0.55, `rgba(82, 10, 12, ${(0.48 * (1 - t * 0.45)).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(54, 5, 7, 0)');
+      ctx.fillStyle = g;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate((rnd(i * 5.1) - 0.5) * 0.9);
+      ctx.scale(1, ry / rx);
       ctx.beginPath();
-      ctx.moveTo(12, y0);
-      ctx.bezierCurveTo(85, y0 + (rnd(s + 3) - 0.5) * 26, 175, y0 + (rnd(s + 6) - 0.5) * 22, 244, y0 + (rnd(s + 2) - 0.5) * 16);
-      ctx.stroke();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    for (let i = 0; i < 12; i++) {
+      const x = 44 + rnd(i * 7.3) * 176;
+      const y = 94 + rnd(i * 8.1) * 68;
+      const r = 3 + rnd(i * 6.2) * 8;
+      ctx.fillStyle = `rgba(66, 6, 8, ${(0.3 + rnd(i * 2.1) * 0.45).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
     }
   } else if (kind === 'rust_leak') {
     for (let i = 0; i < 14; i++) {
@@ -503,38 +557,53 @@ export function decalTexture(kind: DecalKind): THREE.CanvasTexture {
       ctx.fill();
     }
   } else {
-    // biohazard_stencil (yüksek kontrastlı uyarı işareti)
+    // biohazard_stencil (üstte sembol diski, altta ayrı yüksek kontrastlı yazı bandı)
     ctx.save();
-    ctx.translate(128, 128);
-    ctx.fillStyle = 'rgba(18, 14, 6, 0.72)';
+    ctx.translate(128, 92);
+    ctx.fillStyle = 'rgba(18, 14, 6, 0.84)';
     ctx.beginPath();
-    ctx.arc(0, 0, 102, 0, Math.PI * 2);
+    ctx.arc(0, 0, 74, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = 'rgba(242, 188, 40, 0.8)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 70, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 0.96;
     ctx.strokeStyle = '#f2bc28';
-    ctx.lineWidth = 12;
+    ctx.lineWidth = 9;
     for (let k = 0; k < 3; k++) {
       const a = (k * Math.PI * 2) / 3 - Math.PI / 2;
       ctx.beginPath();
-      ctx.arc(Math.cos(a) * 38, Math.sin(a) * 38, 36, 0, Math.PI * 2);
+      ctx.arc(Math.cos(a) * 27, Math.sin(a) * 27, 25, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.globalCompositeOperation = 'destination-out';
     for (let k = 0; k < 3; k++) {
       const a = (k * Math.PI * 2) / 3 - Math.PI / 2;
       ctx.beginPath();
-      ctx.arc(Math.cos(a) * 46, Math.sin(a) * 46, 20, 0, Math.PI * 2);
+      ctx.arc(Math.cos(a) * 33, Math.sin(a) * 33, 14, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = '#f2bc28';
+    ctx.lineWidth = 6;
     ctx.beginPath();
-    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = 'rgba(200, 155, 30, 0.55)';
-    ctx.font = 'bold 26px "Segoe UI", sans-serif';
+
+    // Alt yazı bandı (sembol diskinden tamamen ayrı, fener altında silinmeyen koyu zemin)
+    ctx.fillStyle = 'rgba(14, 11, 5, 0.92)';
+    ctx.fillRect(10, 184, 236, 52);
+    ctx.strokeStyle = '#f2bc28';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(10, 184, 236, 52);
+    ctx.fillStyle = '#f7ca48';
+    ctx.font = 'bold 24px "Segoe UI", Arial, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('BİYOTEHLİKE 03', 128, 226);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('BİYOTEHLİKE 03', 128, 211);
   }
 
   const t = new THREE.CanvasTexture(c);

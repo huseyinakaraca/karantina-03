@@ -8,6 +8,12 @@ export interface DoorOptions {
   normal: 'x' | 'z';
   auto: boolean;
   locked: boolean;
+  /** Durum lambasının kapıya göre yönü ('left' | 'right'). */
+  lampSide?: 'left' | 'right';
+  /** Lambanın bakacağı duvar yüzü (+1 veya -1). */
+  lampFace?: 1 | -1;
+  /** Güç yoksa ve yedek besleme yoksa lamba sönük kalır. */
+  powered?: boolean;
 }
 
 /** Yukarı kayan kapı. Çarpışma kutusu yeterince açıldığında devre dışı kalır. */
@@ -15,6 +21,7 @@ export class Door {
   open = 0;
   target = 0;
   locked: boolean;
+  powered: boolean;
   readonly auto: boolean;
   readonly group = new THREE.Group();
   readonly panel: THREE.Mesh;
@@ -28,7 +35,9 @@ export class Door {
   private baseY: number;
 
   constructor(readonly opts: DoorOptions, readonly collider: Collider, _panelMat: THREE.Material, frameMat: THREE.Material, hazardMat: THREE.Material) {
-    this.locked = opts.locked; this.auto = opts.auto;
+    this.locked = opts.locked;
+    this.powered = opts.powered ?? true;
+    this.auto = opts.auto;
     const t = 0.12, { width: w, height: h } = opts;
     const sx = opts.normal === 'x' ? t : w, sz = opts.normal === 'x' ? w : t;
 
@@ -37,22 +46,24 @@ export class Door {
     this.trimMat = new THREE.MeshStandardMaterial({ color: 0x171d1f, roughness: 0.64, metalness: 0.72 });
     this.ownedMats.push(this.leafMat, this.trimMat);
 
-    this.panel = new THREE.Mesh(new THREE.BoxGeometry(sx, h, sz), this.leafMat);
+    this.panel = new THREE.Mesh(new THREE.BoxGeometry(sx, h - 0.02, sz), this.leafMat);
     this.panel.castShadow = true; this.panel.receiveShadow = true;
-    this.baseY = h / 2;
+    this.baseY = h / 2 + 0.005;
     this.panel.position.set(opts.cx, this.baseY, opts.cz);
 
-    // Alt tehlike şeridi (panel ile birlikte kayar)
-    const hz = new THREE.Mesh(new THREE.BoxGeometry(sx + (opts.normal === 'x' ? 0.02 : 0), 0.28, sz + (opts.normal === 'z' ? 0.02 : 0)), hazardMat);
-    hz.position.y = -h / 2 + 0.14; this.panel.add(hz);
+    // Alt tehlike şeridi (kenarlardan 0.5 cm içeride — kasa ve zeminle Z-fighting yapmaz)
+    const hzW = opts.normal === 'x' ? t + 0.012 : Math.max(0.1, w - 0.012);
+    const hzD = opts.normal === 'x' ? Math.max(0.1, w - 0.012) : t + 0.012;
+    const hz = new THREE.Mesh(new THREE.BoxGeometry(hzW, 0.27, hzD), hazardMat);
+    hz.position.y = -h / 2 + 0.145; this.panel.add(hz);
 
     // Yatay takviye kirişi + iki dikey kenar çıtası + kol (tümü panel ile birlikte hareket eder)
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.04 : w * 0.88, 0.09, opts.normal === 'x' ? w * 0.88 : t + 0.04), this.trimMat);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.036 : w * 0.88, 0.09, opts.normal === 'x' ? w * 0.88 : t + 0.036), this.trimMat);
     bar.position.y = 0.02; this.panel.add(bar);
-    const topRib = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.025 : w * 0.92, 0.06, opts.normal === 'x' ? w * 0.92 : t + 0.025), this.trimMat);
+    const topRib = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.024 : w * 0.92, 0.06, opts.normal === 'x' ? w * 0.92 : t + 0.024), this.trimMat);
     topRib.position.y = h / 2 - 0.18; this.panel.add(topRib);
     for (const side of [-1, 1]) {
-      const stile = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.02 : 0.07, h - 0.34, opts.normal === 'x' ? 0.07 : t + 0.02), this.trimMat);
+      const stile = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.018 : 0.07, h - 0.34, opts.normal === 'x' ? 0.07 : t + 0.018), this.trimMat);
       if (opts.normal === 'x') stile.position.set(0, 0.14, side * (w / 2 - 0.06));
       else stile.position.set(side * (w / 2 - 0.06), 0.14, 0);
       this.panel.add(stile);
@@ -66,35 +77,35 @@ export class Door {
     }
     this.group.add(this.panel);
 
-    // Duvara entegre çelik çerçeve (ince ayrık yan kolon görünümü yok)
-    const fw = 0.13, fd = 0.36;
+    // Duvara entegre çelik çerçeve (fd=0.30 ile duvardan net taşma, üst kiriş ile dikmeler çakışmaz)
+    const fw = 0.13, fd = 0.30;
     const mkF = (x: number, y: number, z: number, a: number, b: number, c: number) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(a, b, c), frameMat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; this.group.add(m);
     };
     if (opts.normal === 'x') {
-      mkF(opts.cx, h + fw / 2, opts.cz, fd, fw, w + fw * 2);
+      mkF(opts.cx, h + fw / 2 + 0.008, opts.cz, fd + 0.016, fw, w + fw * 2 + 0.016);
       mkF(opts.cx, h / 2, opts.cz - w / 2 - fw / 2, fd, h, fw);
       mkF(opts.cx, h / 2, opts.cz + w / 2 + fw / 2, fd, h, fw);
     } else {
-      mkF(opts.cx, h + fw / 2, opts.cz, w + fw * 2, fw, fd);
+      mkF(opts.cx, h + fw / 2 + 0.008, opts.cz, w + fw * 2 + 0.016, fw, fd + 0.016);
       mkF(opts.cx - w / 2 - fw / 2, h / 2, opts.cz, fw, h, fd);
       mkF(opts.cx + w / 2 + fw / 2, h / 2, opts.cz, fw, h, fd);
     }
 
-    // Duvara sabitlenmiş metal kasalı, buzlu camlı endüstriyel durum lambası (+ duvara hafif yansıma)
+    // Duvara sıfır sabitlenmiş metal kasalı, buzlu camlı endüstriyel durum lambası (+ duvara hafif yansıma)
     const lampGroup = new THREE.Group();
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.065), this.trimMat);
-    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.025), frameMat);
-    bezel.position.z = 0.035;
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.055), this.trimMat);
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.022), frameMat);
+    bezel.position.z = 0.028;
     this.lampMat = new THREE.MeshStandardMaterial({
       color: 0x162022,
-      emissive: 0xff1a10,
+      emissive: 0xff2a18,
       emissiveIntensity: 2.0,
       roughness: 0.42,
       metalness: 0.1,
     });
-    this.lamp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.026), this.lampMat);
-    this.lamp.position.z = 0.044;
+    this.lamp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.022), this.lampMat);
+    this.lamp.position.z = 0.036;
     // Duvara hafifçe vuran yumuşak durum ışığı halesi (ek global PointLight maliyeti olmadan)
     const glowCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
     let glowTex: THREE.CanvasTexture | null = null;
@@ -109,7 +120,7 @@ export class Door {
       glowTex = new THREE.CanvasTexture(glowCanvas);
     }
     this.lampGlowMat = new THREE.MeshBasicMaterial({
-      color: 0xff1a10,
+      color: 0xff2a18,
       map: glowTex ?? undefined,
       transparent: true,
       opacity: glowTex ? 0.55 : 0.0,
@@ -117,24 +128,38 @@ export class Door {
       depthWrite: false,
     });
     const halo = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.55), this.lampGlowMat);
-    halo.position.z = 0.008;
+    halo.position.z = -0.008;
     lampGroup.add(halo, housing, bezel, this.lamp);
+    const sideSign = opts.lampSide === 'left' ? -1 : 1;
+    const faceSign = opts.lampFace ?? 1;
     if (opts.normal === 'x') {
-      lampGroup.position.set(opts.cx + 0.17, h + 0.24, opts.cz + w / 2 + 0.18);
-      lampGroup.rotation.y = Math.PI / 2;
+      const zOff = (w / 2 + fw + 0.16) * (faceSign > 0 ? -sideSign : sideSign);
+      lampGroup.position.set(opts.cx + faceSign * 0.155, h + 0.22, opts.cz + zOff);
+      lampGroup.rotation.y = faceSign > 0 ? Math.PI / 2 : -Math.PI / 2;
     } else {
-      lampGroup.position.set(opts.cx + w / 2 + 0.18, h + 0.24, opts.cz + 0.17);
+      const xOff = (w / 2 + fw + 0.16) * (faceSign > 0 ? sideSign : -sideSign);
+      lampGroup.position.set(opts.cx + xOff, h + 0.22, opts.cz + faceSign * 0.155);
+      lampGroup.rotation.y = faceSign > 0 ? 0 : Math.PI;
     }
     this.group.add(lampGroup);
     this.updateLamp();
   }
 
   updateLamp(): void {
-    const c = this.locked ? 0xff2a18 : this.open > 0.05 || this.target > 0 ? 0x28ff78 : 0xffaa28;
+    if (!this.powered) {
+      this.lampMat.emissive.setHex(0x000000);
+      this.lampMat.emissiveIntensity = 0;
+      this.lampGlowMat.opacity = 0;
+      return;
+    }
+    const c = this.locked ? 0xff2a18 : 0x28ff78;
     this.lampMat.emissive.setHex(c);
+    this.lampMat.emissiveIntensity = 2.0;
     this.lampGlowMat.color.setHex(c);
+    this.lampGlowMat.opacity = this.lampGlowMat.map ? 0.52 : 0;
   }
 
+  setPowered(v: boolean): void { this.powered = v; this.updateLamp(); }
   setLocked(v: boolean): void { this.locked = v; if (v) this.target = 0; this.updateLamp(); }
   command(open: boolean): void {
     if (this.locked && open) return;

@@ -63,6 +63,7 @@ export class Materials {
   wetFloor!: THREE.MeshStandardMaterial;
   dampBase!: THREE.MeshStandardMaterial;
   sceneEnvMap: THREE.Texture | null = null;
+  private polyHavenReady: Promise<void> = Promise.resolve();
   steel!: THREE.MeshStandardMaterial;
   steelDark!: THREE.MeshStandardMaterial;
   steelYellow!: THREE.MeshStandardMaterial;
@@ -252,9 +253,14 @@ export class Materials {
     return { map: prep(colC, true), normalMap: prep(norC, false), roughnessMap: prep(rouC, false) };
   }
 
+  waitPolyHaven(): Promise<void> {
+    return this.polyHavenReady;
+  }
+
   /** Poly Haven CC0 1K PBR dokularını asenkron olarak yükler; hazır olana dek prosedürel dokular görünür. */
   private loadPolyHaven(aniso: number): void {
     const loader = new THREE.TextureLoader();
+    const pending: Promise<void>[] = [];
     const apply = (
       mat: THREE.MeshStandardMaterial,
       slug: string,
@@ -287,12 +293,24 @@ export class Materials {
         mat.color.setHex(tint);
         mat.needsUpdate = true;
       };
-      loader.load(`${base}/diff.jpg`, (t) => { diff = prep(t, true); done(); }, undefined, () => { /* prosedürel yedek */ });
-      loader.load(`${base}/nor_gl.jpg`, (t) => { nor = prep(t, false); done(); }, undefined, () => { /* prosedürel yedek */ });
-      loader.load(`${base}/arm.jpg`, (t) => { arm = prep(t, false); done(); }, undefined, () => { /* prosedürel yedek */ });
+      const loadOne = (url: string, srgb: boolean, assign: (t: THREE.Texture) => void) =>
+        new Promise<void>((res) => {
+          loader.load(
+            url,
+            (t) => { assign(prep(t, srgb)); done(); res(); },
+            undefined,
+            () => res(),
+          );
+        });
+      pending.push(
+        loadOne(`${base}/diff.jpg`, true, (t) => { diff = t; }),
+        loadOne(`${base}/nor_gl.jpg`, false, (t) => { nor = t; }),
+        loadOne(`${base}/arm.jpg`, false, (t) => { arm = t; }),
+      );
     };
     apply(this.concrete, 'concrete_slab_wall', 0xb8c2c8, 1.0);
     apply(this.concreteBlock, 'concrete_wall_003', 0x8e9aa2, 0.85);
+    this.polyHavenReady = Promise.all(pending).then(() => undefined);
   }
 
   /** Islak dış beton zemini (yağmur birikintileri: düşük roughness + hafif metalik yansıma). */

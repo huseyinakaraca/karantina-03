@@ -128,6 +128,22 @@ export class PostFX {
     this.aoPass?.setSize(width, height);
   }
 
+  getInputBuffer(): THREE.WebGLRenderTarget | null {
+    return this.composer?.inputBuffer ?? null;
+  }
+
+  /** EffectComposer (RenderPass + N8AO + EffectPass) shader'larını açılışta tek seferde ısıtır. */
+  warmup(): void {
+    if (!this.composer || this.mode === 'off') return;
+    const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+    this.renderer.shadowMap.autoUpdate = false;
+    try {
+      this.composer.render(0);
+    } finally {
+      this.renderer.shadowMap.autoUpdate = prevShadowAuto;
+    }
+  }
+
   render(dt?: number): void {
     if (this.composer && this.mode !== 'off') {
       this.composer.render(dt);

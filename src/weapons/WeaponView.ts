@@ -67,6 +67,11 @@ function bevelBox(w: number, h: number, d: number, r = 0.004): THREE.BufferGeome
  */
 export class WeaponView {
   readonly root = new THREE.Group();
+  /** Sabit görünür ışık grubu: gizlenmez, yalnızca intensity=0 yapılır (NUM_POINT_LIGHTS değişmez). */
+  readonly lightsGroup = new THREE.Group();
+  private readonly keyLight: THREE.PointLight;
+  private readonly rimLight: THREE.PointLight;
+  private readonly underFill: THREE.PointLight;
   private rigs = new Map<WeaponId, RigHandle>();
   private activeId: WeaponId = 'pistol';
   private flashGroup = new THREE.Group();
@@ -101,13 +106,13 @@ export class WeaponView {
     this.shellMat = new THREE.MeshStandardMaterial({ color: 0xb2221a, roughness: 0.42, metalness: 0.08 });
 
     // Kısa menzilli 1. şahıs silah/eldiven ışık seti (kenarları şekillendirir, koyu eldiven/metali patlatmaz)
-    const keyLight = new THREE.PointLight(0xd2e4f0, 0.26, 0.95, 1.6);
-    keyLight.position.set(-0.28, 0.30, -0.04);
-    const rimLight = new THREE.PointLight(0xffdfb8, 0.18, 0.85, 1.8);
-    rimLight.position.set(0.30, 0.08, -0.24);
-    const underFill = new THREE.PointLight(0x88a4b2, 0.10, 0.75, 1.8);
-    underFill.position.set(0.0, -0.28, -0.10);
-    this.root.add(keyLight, rimLight, underFill);
+    this.keyLight = new THREE.PointLight(0xd2e4f0, 0.26, 0.95, 1.6);
+    this.keyLight.position.set(-0.28, 0.30, -0.04);
+    this.rimLight = new THREE.PointLight(0xffdfb8, 0.18, 0.85, 1.8);
+    this.rimLight.position.set(0.30, 0.08, -0.24);
+    this.underFill = new THREE.PointLight(0x88a4b2, 0.10, 0.75, 1.8);
+    this.underFill.position.set(0.0, -0.28, -0.10);
+    this.lightsGroup.add(this.keyLight, this.rimLight, this.underFill);
 
     this.rigs.set('pistol', isWeaponGlbLoaded('pistol') ? this.buildGlbPlaceholder('pistol') : this.buildPistol());
     this.rigs.set('shotgun', isWeaponGlbLoaded('shotgun') ? this.buildGlbPlaceholder('shotgun') : this.buildShotgun());
@@ -145,7 +150,15 @@ export class WeaponView {
     }
 
     this.flashLight = new THREE.PointLight(0xffbe60, 0, 10, 2);
-    this.root.add(this.flashLight);
+    this.lightsGroup.add(this.flashLight);
+  }
+
+  /** Silah ışıklarını NUM_POINT_LIGHTS değiştirmeden (visible=true tutarak) açıp kapatır. */
+  setLightsActive(on: boolean): void {
+    this.keyLight.intensity = on ? 0.26 : 0;
+    this.rimLight.intensity = on ? 0.18 : 0;
+    this.underFill.intensity = on ? 0.10 : 0;
+    if (!on) this.flashLight.intensity = 0;
   }
 
   /**
@@ -967,8 +980,12 @@ export class WeaponView {
     this.flashT = id === 'shotgun' ? 0.065 : 0.042;
     this.flashGroup.position.copy(r.muzzleLocal);
     r.group.add(this.flashGroup);
-    r.group.add(this.flashLight);
-    this.flashLight.position.copy(r.muzzleLocal).add(new THREE.Vector3(0, 0.02, -0.12));
+    r.group.updateWorldMatrix(true, false);
+    this.lightsGroup.updateWorldMatrix(true, false);
+    const flashPos = r.muzzleLocal.clone().add(new THREE.Vector3(0, 0.02, -0.12));
+    r.group.localToWorld(flashPos);
+    this.lightsGroup.worldToLocal(flashPos);
+    this.flashLight.position.copy(flashPos);
     this.flashGroup.visible = true;
     this.flashGroup.rotation.z = Math.random() * Math.PI * 2;
     this.flashGroup.scale.setScalar(r.flashScale * (0.85 + Math.random() * 0.35));

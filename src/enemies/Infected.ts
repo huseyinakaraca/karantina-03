@@ -221,6 +221,21 @@ export class Infected {
     return true;
   }
 
+  /** screamLight gibi PointLight'lar Three.js ışık sayısından düşmesin diye root hep görünür kalır. */
+  setVisualVisible(vis: boolean): void {
+    this.root.visible = true;
+    if (this.glb) {
+      this.glb.model.visible = vis;
+      this.rig.root.visible = false;
+    } else {
+      this.rig.root.visible = vis;
+    }
+  }
+
+  isVisualVisible(): boolean {
+    return this.glb ? this.glb.model.visible : this.rig.root.visible;
+  }
+
   get usingGlb(): boolean {
     return this.glb !== null;
   }

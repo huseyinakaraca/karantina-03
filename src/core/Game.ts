@@ -219,12 +219,6 @@ export class Game {
     const tTex = performance.now();
     this.mats = await Materials.createAsync(maxAniso, yieldFrame);
     this.mats.applyWeaponEnvMap(this.renderer);
-    void this.mats.loadSceneEnvironment(this.renderer, (env) => {
-      if (this.level) {
-        this.level.scene.environment = env;
-        this.level.scene.environmentIntensity = this.isLookdev ? 0.75 : 0.35;
-      }
-    });
     this.loadTimings.texturesMs = Math.round(performance.now() - tTex);
 
     this.hud.setLoadingStage('Tesis hazırlanıyor...');
@@ -238,11 +232,17 @@ export class Game {
     await yieldFrame();
 
     const tGlb = performance.now();
-    const [glbOk, wpnGlbStatus, genPropCount] = await Promise.all([
+    const [glbOk, wpnGlbStatus, genPropCount, envTex] = await Promise.all([
       preloadInfectedModel('./models/infected.glb'),
       preloadAllWeaponGlbs(),
       preloadGeneratorProps(),
+      this.mats.loadSceneEnvironment(this.renderer),
+      this.mats.waitPolyHaven(),
     ]);
+    if (envTex && this.level) {
+      this.level.scene.environment = envTex;
+      this.level.scene.environmentIntensity = this.isLookdev ? 0.75 : 0.35;
+    }
     if (glbOk && this.level) this.level.attachGlbToAll();
     if (genPropCount > 0 && this.level instanceof Level) this.level.attachGeneratorProps();
     if (Object.values(wpnGlbStatus).some(Boolean) && this.weaponView) {
@@ -440,7 +440,7 @@ export class Game {
     this.flashlight.target = this.flashTarget;
 
     while (this.camera.children.length > 0) this.camera.remove(this.camera.children[0]);
-    this.camera.add(this.weaponView.root, this.flashlight, this.flashTarget);
+    this.camera.add(this.weaponView.root, this.weaponView.lightsGroup, this.flashlight, this.flashTarget);
     this.level.scene.add(this.camera);
     this.applyDisplaySettings(this.settings);
     if (compileSync) {
@@ -675,12 +675,21 @@ export class Game {
     const uniqTex = new Set<THREE.Texture>();
     if (this.weaponView) {
       this.weaponView.root.visible = true;
+      this.weaponView.setLightsActive(true);
       this.weaponView.setAllVisibleForPrecompile(true);
       for (const t of this.weaponView.getWarmupTextures()) uniqTex.add(t);
     }
     if (this.level instanceof Level) {
       this.level.setWarmupState(true);
       for (const t of this.level.getWarmupTextures()) uniqTex.add(t);
+    }
+    // Tüm enfekteleri geçici görünür yap ki ilk görünümde shader/doku derleme piki oluşmasın
+    const hiddenInfected: Infected[] = [];
+    for (const inf of this.level.infected) {
+      if (!inf.isVisualVisible()) {
+        inf.setVisualVisible(true);
+        hiddenInfected.push(inf);
+      }
     }
     if (typeof this.renderer.initTexture === 'function') {
       for (const t of uniqTex) this.renderer.initTexture(t);
@@ -689,41 +698,59 @@ export class Game {
     const prevScissorTest = this.renderer.getScissorTest();
     const prevViewport = new THREE.Vector4();
     this.renderer.getViewport(prevViewport);
+    const prevTarget = this.renderer.getRenderTarget();
     try {
+      const targetBuf = this.postFx.enabled ? this.postFx.getInputBuffer() : null;
+      if (targetBuf) this.renderer.setRenderTarget(targetBuf);
       if (!document.hidden && typeof this.renderer.compileAsync === 'function') {
-        await Promise.race([
-          this.renderer.compileAsync(this.level.scene, this.camera),
-          new Promise<void>((res) => setTimeout(() => {
-            this.renderer.compile(this.level.scene, this.camera);
-            res();
-          }, 8000)),
-        ]);
+        let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          await Promise.race([
+            this.renderer.compileAsync(this.level.scene, this.camera),
+            new Promise<void>((res) => {
+              fallbackTimer = setTimeout(() => {
+                fallbackTimer = null;
+                this.renderer.compile(this.level.scene, this.camera);
+                res();
+              }, 8000);
+            }),
+          ]);
+        } finally {
+          if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+        }
       } else {
         this.renderer.compile(this.level.scene, this.camera);
       }
-      // Ana ekran framebuffer'ına (aynı ACESFilmic+sRGB shader anahtarı!) 32x32 kırpılmış tek ısınma karesi çiz
-      // Yükleme ekranı (#scr-loading) canvas'ı kapattığı için kullanıcıya görünmez; gölge haritası çizilmez
-      const hiddenWorld: THREE.Object3D[] = [];
-      for (const ch of this.level.scene.children) {
-        if (ch !== this.camera && !(ch as THREE.Light).isLight && !(ch as THREE.Sprite).isSprite && ch.visible) {
-          ch.visible = false;
-          hiddenWorld.push(ch);
+      if (this.postFx.enabled) {
+        // PostFX (RenderPass + N8AO + EffectPass) tek seferlik tam ısınma (yükleme ekranı altında)
+        this.renderer.setRenderTarget(prevTarget);
+        this.postFx.warmup();
+      } else {
+        // Ana ekran framebuffer'ına (ACESFilmic+sRGB) 32x32 kırpılmış tek ısınma karesi
+        const hiddenWorld: THREE.Object3D[] = [];
+        for (const ch of this.level.scene.children) {
+          if (ch !== this.camera && !(ch as THREE.Light).isLight && !(ch as THREE.Sprite).isSprite && ch.visible) {
+            ch.visible = false;
+            hiddenWorld.push(ch);
+          }
+        }
+        this.renderer.shadowMap.autoUpdate = false;
+        this.renderer.setRenderTarget(null);
+        this.renderer.setScissorTest(true);
+        this.renderer.setScissor(0, 0, 32, 32);
+        this.renderer.setViewport(0, 0, 32, 32);
+        try {
+          this.renderer.render(this.level.scene, this.camera);
+        } finally {
+          for (const ch of hiddenWorld) ch.visible = true;
         }
       }
-      this.renderer.shadowMap.autoUpdate = false;
-      this.renderer.setRenderTarget(null);
-      this.renderer.setScissorTest(true);
-      this.renderer.setScissor(0, 0, 32, 32);
-      this.renderer.setViewport(0, 0, 32, 32);
-      try {
-        this.renderer.render(this.level.scene, this.camera);
-      } finally {
-        for (const ch of hiddenWorld) ch.visible = true;
-      }
     } finally {
+      this.renderer.setRenderTarget(prevTarget);
       this.renderer.setScissorTest(prevScissorTest);
       this.renderer.setViewport(prevViewport);
       this.renderer.shadowMap.autoUpdate = prevShadowAuto;
+      for (const inf of hiddenInfected) inf.setVisualVisible(false);
       if (this.level instanceof Level) this.level.setWarmupState(false);
       if (this.weaponView) {
         this.weaponView.setAllVisibleForPrecompile(false);
@@ -734,6 +761,9 @@ export class Game {
   }
 
   startGame(arena = false): void {
+    this.mode = 'playing';
+    this.lockWanted = true;
+    this.lockRequestedAt = performance.now();
     // Tıklama jesti kaybolmadan hemen önce senkron Pointer Lock iste
     this.input.lock();
     this.audio.init();
@@ -749,9 +779,6 @@ export class Game {
     this.clearPendingShot();
     this.displayedInteractable = null;
     this.input.clearAll();
-    this.mode = 'playing';
-    this.lockWanted = true;
-    this.lockRequestedAt = performance.now();
     this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
   }
@@ -824,6 +851,9 @@ export class Game {
   }
 
   restartGame(): void {
+    this.mode = 'playing';
+    this.lockWanted = true;
+    this.lockRequestedAt = performance.now();
     this.input.lock();
     this.audio.stopAmbient();
     this.audio.init();
@@ -836,9 +866,6 @@ export class Game {
     this.clearPendingShot();
     this.displayedInteractable = null;
     this.input.clearAll();
-    this.mode = 'playing';
-    this.lockWanted = true;
-    this.lockRequestedAt = performance.now();
     this.hud.setLockRetryPrompt(false);
     this.hud.setMode('playing');
     this.hud.toast('Görev yeniden başlatıldı.', 2.2);
@@ -1354,6 +1381,7 @@ export class Game {
 
     if (this.mode === 'menu') {
       this.weaponView.root.visible = false;
+      this.weaponView.setLightsActive(false);
       this.flashlight.intensity = 10;
       const sx = Math.sin(this.time * 0.22) * 0.7;
       const sy = 1.68 + Math.sin(this.time * 0.45) * 0.06;
@@ -1363,6 +1391,7 @@ export class Game {
       this.level.infected.forEach((inf) => inf.update(dt, this.makeWorldCtx(), this.level.infected));
     } else if (this.mode === 'playing') {
       this.weaponView.root.visible = true;
+      this.weaponView.setLightsActive(true);
       this.flashlight.intensity = this.player.flashlightOn ? (this.isArena ? 6.2 : 11.2) : 0;
       const lookDelta = this.input.isLocked
         ? this.player.applyLook(this.input.dx, this.input.dy, this.settings.sensitivity)
@@ -1381,7 +1410,11 @@ export class Game {
         this.acc = 0;
         this.minimap.setVisible(false);
         const tRen = performance.now();
-        this.renderer.render(this.level.scene, this.camera);
+        if (this.postFx.enabled) {
+          this.postFx.render(dt);
+        } else {
+          this.renderer.render(this.level.scene, this.camera);
+        }
         this.lastRenderCpuMs = performance.now() - tRen;
         this.input.endFrame();
         return;

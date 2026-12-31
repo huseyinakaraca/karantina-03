@@ -2354,6 +2354,21 @@ export class Level {
     if (this.termScreen) out.push(this.termScreen.texture);
     if (this.genScreen) out.push(this.genScreen.texture);
     if (this.ventScreen) out.push(this.ventScreen.texture);
+    for (const inf of this.infected) {
+      inf.root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || !m.material) return;
+        const ml = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of ml) {
+          const s = mat as THREE.MeshStandardMaterial;
+          if (!s) continue;
+          if (s.map) out.push(s.map);
+          if (s.normalMap) out.push(s.normalMap);
+          if (s.roughnessMap) out.push(s.roughnessMap);
+          if (s.aoMap) out.push(s.aoMap);
+        }
+      });
+    }
     return out;
   }
 
@@ -2466,13 +2481,13 @@ export class Level {
     const evacGrp = this.zoneGroups.get('evac');
     if (evacGrp) evacGrp.visible = refZ < -35 || !this.breachDoor.locked || this.breachDoor.open > 0.01;
 
-    // Uzak odalarda henüz uyanmamış enfektelerin çizimini gizle (gözlem camı <14m olduğu için etkilenmez)
+    // Uzak odalarda henüz uyanmamış enfektelerin çizimini gizle (root ve screamLight sabit görünür kalır)
     for (const inf of this.infected) {
       if (inf.state === 'dormant') {
         const d2 = (inf.body.x - refX) ** 2 + (inf.body.z - refZ) ** 2;
-        inf.root.visible = d2 < 22 * 22;
+        inf.setVisualVisible(d2 < 22 * 22);
       } else {
-        inf.root.visible = true;
+        inf.setVisualVisible(true);
       }
     }
 

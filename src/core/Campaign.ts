@@ -23,6 +23,7 @@ export const PERSONNEL_POOL: PersonnelMatch[] = [
 export interface CampaignState {
   // Bölüm 1: Sessiz Vardiya
   terminalUsed: boolean;
+  starterAmmoPicked: boolean;
   // Bölüm 2: Yedek Güç (2 devre + sigorta)
   circuitMode: CircuitMode;
   fusePicked: boolean;
@@ -63,6 +64,7 @@ export function createInitialCampaignState(seedIdx?: number): CampaignState {
       : Math.floor(Math.random() * PERSONNEL_POOL.length);
   return {
     terminalUsed: false,
+    starterAmmoPicked: false,
     circuitMode: 'none',
     fusePicked: false,
     fuseInstalled: false,
@@ -121,10 +123,10 @@ export function canTriggerVictory(s: CampaignState): boolean {
   );
 }
 
-/** Aktif bölüm numarası (1..8). Terminal atlanıp jeneratöre geçildiyse gerçek ilerlemeyi yansıtır. */
+/** Aktif bölüm numarası (1..8). Terminal/başlangıç mühimmatı atlanıp jeneratöre geçildiyse gerçek ilerlemeyi yansıtır. */
 export function getCurrentChapter(s: CampaignState): number {
   const startedGen = s.circuitMode !== 'none' || s.fusePicked || s.fuseInstalled || s.powerOn;
-  if (!s.terminalUsed && !startedGen) return 1;
+  if ((!s.terminalUsed || !s.starterAmmoPicked) && !startedGen) return 1;
   if (!s.powerOn) return 2;
   if (!s.freightRerouted) return 3;
   if (!s.elevatorCalled) return 4;
@@ -137,7 +139,11 @@ export function getCurrentChapter(s: CampaignState): number {
 /** HUD'da gösterilecek tek kısa Türkçe görev cümlesi. */
 export function getShortObjective(s: CampaignState): string {
   const startedGen = s.circuitMode !== 'none' || s.fusePicked || s.fuseInstalled || s.powerOn;
-  if (!s.terminalUsed && !startedGen) return 'Güvenlik terminalini incele ve bakım geçidine ulaş.';
+  if (!startedGen) {
+    if (!s.terminalUsed && !s.starterAmmoPicked) return 'Başlangıç 9mm mühimmatını al ve güvenlik terminalini incele.';
+    if (s.terminalUsed && !s.starterAmmoPicked) return 'Kasadaki 9mm mühimmatı al ve bakım geçidine ilerle.';
+    if (!s.terminalUsed && s.starterAmmoPicked) return 'Güvenlik terminalini incele ve bakım geçidine ulaş.';
+  }
   if (!s.powerOn) {
     if (s.circuitMode === 'none') {
       if (s.fusePicked) return 'Yedek sigortayı jeneratör panosuna tak ve gücü aç.';
@@ -189,6 +195,7 @@ export function sanitizeCampaignState(
   const base = createInitialCampaignState(0);
   if (legacyWorld) {
     base.terminalUsed = Boolean(legacyWorld.terminalUsed);
+    base.starterAmmoPicked = Boolean(legacyWorld.terminalUsed || legacyWorld.powerOn);
     base.powerOn = Boolean(legacyWorld.powerOn);
     if (base.powerOn) {
       base.circuitMode = 'both';
@@ -212,6 +219,7 @@ export function sanitizeCampaignState(
   const dc = o.dataChoice;
   return {
     terminalUsed: typeof o.terminalUsed === 'boolean' ? o.terminalUsed : base.terminalUsed,
+    starterAmmoPicked: typeof o.starterAmmoPicked === 'boolean' ? o.starterAmmoPicked : (Boolean(o.powerOn) || base.starterAmmoPicked),
     circuitMode: cm === 'none' || cm === 'lights' || cm === 'doors' || cm === 'both' ? cm : base.circuitMode,
     fusePicked: typeof o.fusePicked === 'boolean' ? o.fusePicked : base.fusePicked,
     fuseInstalled: typeof o.fuseInstalled === 'boolean' ? o.fuseInstalled : base.fuseInstalled,

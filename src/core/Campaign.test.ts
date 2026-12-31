@@ -53,6 +53,9 @@ describe('Campaign 8-chapter state machine', () => {
     const s = createInitialCampaignState(2);
     expect(getCurrentChapter(s)).toBe(1);
     s.terminalUsed = true;
+    expect(getCurrentChapter(s)).toBe(1);
+    expect(getShortObjective(s)).toContain('mühimmat');
+    s.starterAmmoPicked = true;
     expect(getCurrentChapter(s)).toBe(2);
     s.powerOn = true;
     expect(getCurrentChapter(s)).toBe(3);
@@ -72,6 +75,22 @@ describe('Campaign 8-chapter state machine', () => {
     expect(getEndingSummary(s)).toContain('yerel olarak kapatıldı');
   });
 
+  it('completes chapter 1 in either order (ammo before terminal or terminal before ammo)', () => {
+    const s1 = createInitialCampaignState(0);
+    s1.starterAmmoPicked = true;
+    expect(getCurrentChapter(s1)).toBe(1);
+    expect(getShortObjective(s1)).toContain('terminal');
+    s1.terminalUsed = true;
+    expect(getCurrentChapter(s1)).toBe(2);
+
+    const s2 = createInitialCampaignState(0);
+    s2.terminalUsed = true;
+    expect(getCurrentChapter(s2)).toBe(1);
+    expect(getShortObjective(s2)).toContain('9mm mühimmat');
+    s2.starterAmmoPicked = true;
+    expect(getCurrentChapter(s2)).toBe(2);
+  });
+
   it('migrates legacy v1 checkpoint world flags cleanly', () => {
     const migrated = sanitizeCampaignState(undefined, {
       terminalUsed: true,
@@ -80,6 +99,7 @@ describe('Campaign 8-chapter state machine', () => {
       logRead: true,
       shortcutOpened: true,
     });
+    expect(migrated.starterAmmoPicked).toBe(true);
     expect(migrated.powerOn).toBe(true);
     expect(migrated.circuitMode).toBe('both');
     expect(migrated.freightRerouted).toBe(true);

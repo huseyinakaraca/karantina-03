@@ -250,6 +250,7 @@ export class Game {
     if (maintPropCount > 0 && this.level instanceof Level) this.level.attachMaintenanceProps();
     if (Object.values(wpnGlbStatus).some(Boolean) && this.weaponView) {
       this.weaponView.attachWeaponGlbs();
+      if (this.level instanceof Level) this.level.attachShotgunWorldModel();
     }
     this.loadTimings.glbMs = Math.round(performance.now() - tGlb);
 
@@ -285,7 +286,11 @@ export class Game {
     const events: LevelEvents = {
       onTerminalUsed: () => {
         this.audio.beep(true);
-        this.objective = 'Bakım geçidinden jeneratör odasına ulaş';
+        if (this.level instanceof Level) {
+          this.objective = getShortObjective(this.level.campaign);
+        } else {
+          this.objective = 'Bakım geçidinden jeneratör odasına ulaş';
+        }
         this.hud.toast('Güç kesik! Bakım geçidinden jeneratörü çalıştır.', 4.0);
       },
       onPowerOn: () => {
@@ -302,6 +307,9 @@ export class Game {
         this.weapons.addUniversalAmmo(mult);
         this.audio.pickup();
         this.hud.toast(`Mühimmat alındı (tüm silahlar +${mult === 2 ? '2' : '1'} şarjör)`, 2.2);
+        if (this.level instanceof Level) {
+          this.objective = getShortObjective(this.level.campaign);
+        }
       },
       onMedkitPickup: (amount) => {
         if (!this.player.heal(amount)) {
@@ -419,8 +427,13 @@ export class Game {
 
     this.level.attachGlbToAll();
     this.minimap.setLevel(this.level as any);
-    // Ana senaryoda yalnızca tabanca açık; test alanı ve lookdev'de pompalı dahil erişim açık
+    // Ana senaryoda yalnızca tabanca açık; yeni oyunda 9/0 başlar (kasa +24 verir)
     this.weapons.reset(this.isArena || this.isLookdev);
+    if (!this.isArena && !this.isLookdev) {
+      this.weapons.weapons[0].mag = 9;
+      this.weapons.weapons[0].reserve = 0;
+      this.objective = getShortObjective((this.level as Level).campaign);
+    }
     if (this.isLookdev) {
       this.weapons.activeIndex = 1; // Pompalı tüfek
       this.weapons.weapons[1].reserve = 96;

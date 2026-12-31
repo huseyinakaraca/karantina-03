@@ -145,6 +145,7 @@ describe('Save', () => {
         usedInteractables: ['terminal', 'spare_fuse', 'freight_panel'],
         campaign: {
           terminalUsed: true,
+          starterAmmoPicked: true,
           circuitMode: 'both',
           fusePicked: true,
           fuseInstalled: true,

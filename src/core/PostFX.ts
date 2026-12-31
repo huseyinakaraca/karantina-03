@@ -7,12 +7,13 @@ import {
   EffectComposer,
   EffectPass,
   HueSaturationEffect,
+  NormalPass,
   RenderPass,
+  SSAOEffect,
   ToneMappingEffect,
   ToneMappingMode,
   VignetteEffect,
 } from 'postprocessing';
-import { N8AOPostPass } from 'n8ao';
 import type { EffectsQuality, GraphicsProfile } from '../save/Save';
 
 export type PostFxMode = 'off' | 'medium' | 'high';
@@ -47,7 +48,6 @@ class HdrSanitizeEffect extends Effect {
  */
 export class PostFX {
   private composer: EffectComposer | null = null;
-  private aoPass: N8AOPostPass | null = null;
   private scene: THREE.Scene | null = null;
   private camera: THREE.Camera | null = null;
   private mode: PostFxMode = 'off';
@@ -91,24 +91,32 @@ export class PostFX {
     const w = window.innerWidth || 1280;
     const h = window.innerHeight || 720;
 
-    // HDR (HalfFloatType) tamponu: emissiveIntensity > 1 olan lambaların Bloom'da parlamasını sağlar
+    // HDR (HalfFloatType) tamponu: emissiveIntensity > 1 olan lambaların Bloom'da parlamasını sağlar.
+    // N8AOPostPass WebGL2/D3D11 derinlik okumasında bozulma yapmasın diye multisampling=0 tutulur.
     const composer = new EffectComposer(this.renderer, {
       frameBufferType: THREE.HalfFloatType,
-      multisampling: nextMode === 'high' ? 2 : 0,
+      multisampling: 0,
     });
 
     composer.addPass(new RenderPass(scene, camera));
 
+    let ssao: SSAOEffect | null = null;
     if (nextMode === 'high') {
-      const aoPass = new N8AOPostPass(scene, camera, w, h);
-      aoPass.setQualityMode('Low');
-      aoPass.configuration.aoRadius = 1.45;
-      aoPass.configuration.distanceFalloff = 0.85;
-      aoPass.configuration.intensity = 2.1;
-      aoPass.configuration.halfRes = true;
-      aoPass.configuration.color = new THREE.Color(0x05090d);
-      composer.addPass(aoPass);
-      this.aoPass = aoPass;
+      const normalPass = new NormalPass(scene, camera);
+      composer.addPass(normalPass);
+      ssao = new SSAOEffect(camera, normalPass.texture, {
+        blendFunction: BlendFunction.MULTIPLY,
+        samples: 16,
+        rings: 4,
+        radius: 0.14,
+        intensity: 1.4,
+        luminanceInfluence: 0.55,
+        bias: 0.035,
+        worldDistanceThreshold: 22,
+        worldDistanceFalloff: 4,
+        worldProximityThreshold: 0.6,
+        worldProximityFalloff: 0.25,
+      });
     }
 
     const bloom = new BloomEffect({
@@ -142,9 +150,15 @@ export class PostFX {
     // Bloom mipmapBlur piramidi NaN/Infinity yaymasın diye HDR tamponunu temizle
     composer.addPass(new EffectPass(camera, new HdrSanitizeEffect()));
 
-    composer.addPass(
-      new EffectPass(camera, bloom, colorContrast, colorGrade, vignette, toneMapping),
-    );
+    if (ssao) {
+      composer.addPass(
+        new EffectPass(camera, ssao, bloom, colorContrast, colorGrade, vignette, toneMapping),
+      );
+    } else {
+      composer.addPass(
+        new EffectPass(camera, bloom, colorContrast, colorGrade, vignette, toneMapping),
+      );
+    }
     composer.setSize(w, h, false);
     this.composer = composer;
   }
@@ -152,14 +166,13 @@ export class PostFX {
   setSize(width: number, height: number): void {
     if (!this.composer) return;
     this.composer.setSize(width, height, false);
-    this.aoPass?.setSize(width, height);
   }
 
   getInputBuffer(): THREE.WebGLRenderTarget | null {
     return this.composer?.inputBuffer ?? null;
   }
 
-  /** EffectComposer (RenderPass + N8AO + EffectPass) shader'larını açılışta tek seferde ısıtır. */
+  /** EffectComposer shader'larını açılışta tek seferde ısıtır. */
   warmup(): void {
     if (!this.composer || this.mode === 'off') return;
     const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
@@ -184,6 +197,5 @@ export class PostFX {
       this.composer.dispose();
       this.composer = null;
     }
-    this.aoPass = null;
   }
 }

@@ -36,13 +36,13 @@ export function applyWallBreakupShader(mat: THREE.MeshStandardMaterial, key: str
                       + 0.14 * cos(vS7WorldPos.x * 1.37 + vS7WorldPos.y * 1.13);
         float s7Lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         // Tekrar eden kahverengi lekeleri yumuşatıp daha doğal endüstriyel beton tonuna çek
-        vec3 s7Desat = mix(diffuseColor.rgb, vec3(s7Lum) * vec3(0.95, 0.98, 1.02), s7WallMask * 0.48);
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(s7Desat, vec3(s7Lum * 0.76, s7Lum * 0.80, s7Lum * 0.84), clamp(s7Macro, 0.0, 1.0) * 0.55), s7WallMask);
-        float s7Tint = mix(0.68, 1.14, clamp(s7Macro, 0.0, 1.0));
-        diffuseColor.rgb *= mix(1.0, s7Tint, s7WallMask * 0.78);
-        // Duvar dibi (y < 0.80 m) nem/kir kararması
-        float s7Damp = (1.0 - smoothstep(0.0, 0.80, vS7WorldPos.y)) * s7WallMask;
-        diffuseColor.rgb *= (1.0 - s7Damp * 0.54);`,
+        vec3 s7Desat = mix(diffuseColor.rgb, vec3(s7Lum) * vec3(0.96, 0.99, 1.02), s7WallMask * 0.62);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(s7Desat, vec3(s7Lum * 0.80, s7Lum * 0.84, s7Lum * 0.88), clamp(s7Macro, 0.0, 1.0) * 0.42), s7WallMask);
+        float s7Tint = mix(0.80, 1.10, clamp(s7Macro, 0.0, 1.0));
+        diffuseColor.rgb *= mix(1.0, s7Tint, s7WallMask * 0.65);
+        // Duvar dibi (y < 0.72 m) nem/kir kararması
+        float s7Damp = (1.0 - smoothstep(0.0, 0.72, vS7WorldPos.y)) * s7WallMask;
+        diffuseColor.rgb *= (1.0 - s7Damp * 0.44);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',

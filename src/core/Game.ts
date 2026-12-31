@@ -8,6 +8,7 @@ import type { WeaponId } from '../weapons/Weapon';
 import { WeaponView } from '../weapons/WeaponView';
 import { getLoadedWeaponGlbCount, isWeaponGlbLoaded, preloadAllWeaponGlbs } from '../weapons/WeaponGlbLoader';
 import { getLoadedGeneratorPropCount, preloadGeneratorProps } from '../world/GeneratorPropsLoader';
+import { preloadMaintenanceProps } from '../world/MaintenancePropsLoader';
 import { RecoilSystem } from '../weapons/Recoil';
 import { Interactable, Level, LevelEvents } from '../world/Level';
 import { TestArena } from '../world/TestArena';
@@ -113,7 +114,7 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.25;
     this.renderer.shadowMap.enabled = this.settings.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     // Gerçek grafik işleyici bilgisini oku (SwiftShader vs donanım GPU ayrımı)
     const gl = this.renderer.getContext();
@@ -232,10 +233,11 @@ export class Game {
     await yieldFrame();
 
     const tGlb = performance.now();
-    const [glbOk, wpnGlbStatus, genPropCount, envTex] = await Promise.all([
+    const [glbOk, wpnGlbStatus, genPropCount, maintPropCount, envTex] = await Promise.all([
       preloadInfectedModel('./models/infected.glb'),
       preloadAllWeaponGlbs(),
       preloadGeneratorProps(),
+      preloadMaintenanceProps(),
       this.mats.loadSceneEnvironment(this.renderer),
       this.mats.waitPolyHaven(),
     ]);
@@ -245,6 +247,7 @@ export class Game {
     }
     if (glbOk && this.level) this.level.attachGlbToAll();
     if (genPropCount > 0 && this.level instanceof Level) this.level.attachGeneratorProps();
+    if (maintPropCount > 0 && this.level instanceof Level) this.level.attachMaintenanceProps();
     if (Object.values(wpnGlbStatus).some(Boolean) && this.weaponView) {
       this.weaponView.attachWeaponGlbs();
     }
@@ -471,7 +474,7 @@ export class Game {
     this.renderer.toneMappingExposure = 1.25 * (s.brightness / 100);
 
     const shadowsOn = s.shadowQuality !== 'off';
-    const wantType = s.shadowQuality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const wantType = THREE.PCFShadowMap;
     if (this.renderer.shadowMap.enabled !== shadowsOn || this.renderer.shadowMap.type !== wantType) {
       this.renderer.shadowMap.enabled = shadowsOn;
       this.renderer.shadowMap.type = wantType;
@@ -618,8 +621,7 @@ export class Game {
         inf.yaw = es.yaw;
         inf.hp = es.hp;
         if (es.hp <= 0 || es.state === 'dead') {
-          inf.hp = 0;
-          inf.state = 'dead';
+          inf.markDeadDespawned();
         } else {
           inf.state = es.state as typeof inf.state;
         }
@@ -1021,23 +1023,42 @@ export class Game {
     };
   }
 
+  private getInteractTargetPoint(it: Interactable, out: THREE.Vector3): THREE.Vector3 {
+    out.copy(it.pos);
+    if (it.mesh && it.mesh.visible) {
+      const box = new THREE.Box3().setFromObject(it.mesh);
+      if (!box.isEmpty()) box.getCenter(out);
+    }
+    return out;
+  }
+
   private isInteractableValid(it: Interactable | null): it is Interactable {
     if (!it || !it.enabled || it.used) return false;
     const ox = this.player.x;
     const oy = this.player.eyeY;
     const oz = this.player.z;
-    const d = Math.hypot(it.pos.x - ox, it.pos.z - oz);
+    const target = this.getInteractTargetPoint(it, new THREE.Vector3());
+    const d = Math.hypot(target.x - ox, target.z - oz);
     if (d > it.radius) return false;
-    const dx = it.pos.x - ox;
-    const dy = it.pos.y - oy;
-    const dz = it.pos.z - oz;
+
+    const dx = target.x - ox;
+    const dy = target.y - oy;
+    const dz = target.z - oz;
     const len = Math.hypot(dx, dy, dz);
-    if (len > 0.25) {
+    if (len < 1e-4) return false;
+
+    // Kamera yönü kontrolü: arkamdaki veya yan taraftaki nesneler seçilmez (~47° koni)
+    const fwd = this.player.getForward(new THREE.Vector3());
+    const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / len;
+    if (dot < 0.68) return false;
+
+    // Görüş hattı kontrolü: duvar, kapı, cam veya başka bir prop arkasındaki hedef seçilmez
+    if (len > 0.45) {
       const hit = this.level.world.raycast(
         ox, oy, oz,
         dx / len, dy / len, dz / len,
-        len - 0.22,
-        ['wall', 'door', 'glass'],
+        Math.max(0.05, len - 0.35),
+        ['wall', 'door', 'glass', 'prop'],
       );
       if (hit) return false;
     }
@@ -1046,14 +1067,26 @@ export class Game {
 
   private findNearestInteractable() {
     let best: typeof this.level.interactables[number] | null = null;
-    let bestD = Infinity;
+    let bestScore = Infinity;
     const ox = this.player.x;
+    const oy = this.player.eyeY;
     const oz = this.player.z;
+    const fwd = this.player.getForward(new THREE.Vector3());
+    const target = new THREE.Vector3();
     for (const it of this.level.interactables) {
       if (!this.isInteractableValid(it)) continue;
-      const d = Math.hypot(it.pos.x - ox, it.pos.z - oz);
-      if (d < bestD) {
-        best = it; bestD = d;
+      this.getInteractTargetPoint(it, target);
+      const dx = target.x - ox;
+      const dy = target.y - oy;
+      const dz = target.z - oz;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / len;
+      const d = Math.hypot(dx, dz);
+      // Öncelik nişan açısına, ikincil ağırlık yakınlığa verilir
+      const score = (1 - dot) * 2.2 + d * 0.35;
+      if (score < bestScore) {
+        best = it;
+        bestScore = score;
       }
     }
     return best;

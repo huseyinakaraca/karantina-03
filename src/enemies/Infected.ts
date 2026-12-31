@@ -173,6 +173,9 @@ export class Infected {
   private struck = false;
   private flinch = 0;
   private deadT = 0;
+  private despawned = false;
+  private fadeCloned = false;
+  private fadedMats: THREE.MeshStandardMaterial[] = [];
   private limp: number;
   private stuckT = 0;
   private prevX: number;
@@ -224,12 +227,27 @@ export class Infected {
   /** screamLight gibi PointLight'lar Three.js ışık sayısından düşmesin diye root hep görünür kalır. */
   setVisualVisible(vis: boolean): void {
     this.root.visible = true;
+    const actual = this.despawned ? false : vis;
     if (this.glb) {
-      this.glb.model.visible = vis;
+      this.glb.model.visible = actual;
       this.rig.root.visible = false;
     } else {
-      this.rig.root.visible = vis;
+      this.rig.root.visible = actual;
     }
+  }
+
+  /** Kayıttan dönüldüğünde ölmüş ve silinmiş cesedin yeniden belirmesini önler. */
+  markDeadDespawned(): void {
+    this.hp = 0;
+    this.state = 'dead';
+    this.deadT = 10.0;
+    this.despawned = true;
+    this.setVisualVisible(false);
+    if (this.glb?.screamLight) this.glb.screamLight.intensity = 0;
+  }
+
+  get isDespawned(): boolean {
+    return this.despawned;
   }
 
   isVisualVisible(): boolean {
@@ -562,8 +580,39 @@ export class Infected {
     this.root.position.set(b.x, 0, b.z);
     this.root.rotation.y = this.yaw;
 
-    // Ölüm animasyonu yere oturduktan sonra kemik güncellemesini durdur
-    if (this.state === 'dead' && this.deadT > 0.85) return;
+    // Ölüm animasyonu yere oturduktan 8 sn bekler, ardından 1 sn içinde yumuşakça kaybolur
+    if (this.state === 'dead' && this.deadT > 0.85) {
+      if (!this.despawned) {
+        if (this.deadT >= 8.85) {
+          if (!this.fadeCloned) {
+            this.fadeCloned = true;
+            const visualRoot = this.glb ? this.glb.model : this.rig.root;
+            visualRoot.traverse((obj) => {
+              const m = obj as THREE.Mesh;
+              if (!m.isMesh || !m.material) return;
+              const cloneOne = (mat: THREE.Material) => {
+                const sm = mat.clone() as THREE.MeshStandardMaterial;
+                if (sm && sm.isMaterial) {
+                  sm.transparent = true;
+                  sm.depthWrite = false;
+                  this.fadedMats.push(sm);
+                }
+                return sm;
+              };
+              m.material = Array.isArray(m.material) ? m.material.map(cloneOne) : cloneOne(m.material);
+            });
+          }
+          const alpha = Math.min(1, (this.deadT - 8.85) / 1.0);
+          const op = Math.max(0, 1 - alpha);
+          for (const sm of this.fadedMats) sm.opacity = op;
+          if (this.deadT >= 9.85) {
+            this.despawned = true;
+            this.setVisualVisible(false);
+          }
+        }
+      }
+      return;
+    }
 
     // Uzak veya uyuyan enfektelerde yalnızca görsel iskelet güncellemesini seyrekleştir (fizik/isabet 60Hz korunur)
     const highPriority =

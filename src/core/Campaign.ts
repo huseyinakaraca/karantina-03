@@ -121,9 +121,10 @@ export function canTriggerVictory(s: CampaignState): boolean {
   );
 }
 
-/** Aktif bölüm numarası (1..8). */
+/** Aktif bölüm numarası (1..8). Terminal atlanıp jeneratöre geçildiyse gerçek ilerlemeyi yansıtır. */
 export function getCurrentChapter(s: CampaignState): number {
-  if (!s.terminalUsed) return 1;
+  const startedGen = s.circuitMode !== 'none' || s.fusePicked || s.fuseInstalled || s.powerOn;
+  if (!s.terminalUsed && !startedGen) return 1;
   if (!s.powerOn) return 2;
   if (!s.freightRerouted) return 3;
   if (!s.elevatorCalled) return 4;
@@ -135,9 +136,13 @@ export function getCurrentChapter(s: CampaignState): number {
 
 /** HUD'da gösterilecek tek kısa Türkçe görev cümlesi. */
 export function getShortObjective(s: CampaignState): string {
-  if (!s.terminalUsed) return 'Güvenlik terminalini incele ve bakım geçidine ulaş.';
+  const startedGen = s.circuitMode !== 'none' || s.fusePicked || s.fuseInstalled || s.powerOn;
+  if (!s.terminalUsed && !startedGen) return 'Güvenlik terminalini incele ve bakım geçidine ulaş.';
   if (!s.powerOn) {
-    if (s.circuitMode === 'none') return 'Jeneratör odasında yedek güç devresini seç.';
+    if (s.circuitMode === 'none') {
+      if (s.fusePicked) return 'Yedek sigortayı jeneratör panosuna tak ve gücü aç.';
+      return 'Jeneratör odasında yedek güç devresini seç.';
+    }
     if (!s.fusePicked) return 'Bakım odasından yedek sigortayı bul.';
     return 'Sigortayı jeneratör panosuna tak ve kapı gücünü aç.';
   }

@@ -53,4 +53,10 @@ Bu dosyada **SEKTÖR-7** projesinde kullanılan tüm harici ve prosedürel varl�
 - **Higgsfield** veya başka bir ücretli üretken medya platformu kullanılmamıştır.
 
 ## SEKTÖR-7 — Özgün Blender modelleri
-Proje için üretilen dört V2 silah modeli (public/models/fps/s7-*-v2.glb) ve jeneratör odasının 12 parçası (public/models/generator/, 01–12) GLB olarak kullanıcıya sunulur.
+Proje için üretilen dört V2 silah modeli (`public/models/fps/s7-*-v2.glb`), jeneratör odasının 12 parçası (`public/models/generator/`, 01–12) ve bakım koridoru prop'ları (`assets-source/blender/maintenance/` → `public/models/maintenance/`) Blender 5.2 ile tamamen özgün olarak üretilip GLB formatında sunulur:
+- `medkit_case.glb` (~105 KB) — Kırık beyaz/bordo endüstriyel ilk yardım çantası, taşıma kulpu, 2 mandal, köşe korumaları ve `"İLK YARDIM"` etiketi.
+- `ammo_box.glb` (~74 KB) — Mat zeytin yeşili metal mühimmat kutusu, menteşeli kapak, mandal, katlanır kulp ve `"9MM MÜHİMMAT"` etiketi.
+- `weapon_case.glb` (~108 KB) — Uzun, takviyeli taktik silah kasası (`"TAKTİK SİLAH KASASI"` etiketi).
+- `fuse_holder.glb` (~74 KB) — Duvara monte açık sigorta yuvası ve bakır tutucular (`12_Yedek_Sigorta.glb` ile eşleşir).
+
+Harici ücretli varlık kullanılmamıştır; MIT lisansı altında açık GitHub deposunda dağıtılabilir.

@@ -86,4 +86,15 @@ describe('Campaign 8-chapter state machine', () => {
     expect(migrated.pressureStabilized).toBe(true);
     expect(migrated.shortcutOpened).toBe(true);
   });
+
+  it('tracks generator progress even when security terminal was skipped', () => {
+    const s = createInitialCampaignState(0);
+    s.terminalUsed = false;
+    s.fusePicked = true;
+    expect(getCurrentChapter(s)).toBe(2);
+    expect(getShortObjective(s)).toContain('sigortayı');
+    s.powerOn = true;
+    expect(getCurrentChapter(s)).toBe(3);
+    expect(getShortObjective(s)).toContain('Depoda');
+  });
 });

@@ -302,18 +302,23 @@ export class ScreenCanvas {
     this.texture.generateMipmaps = false;
     this.texture.minFilter = THREE.LinearFilter;
   }
-  draw(lines: string[], color = '#6dffb0', bg = '#031208', title?: string): void {
-    const key = `d|${title ?? ''}|${color}|${bg}|${lines.join('\n')}`;
+  draw(lines: string[], color = '#6dffb0', bg = '#031208', title?: string, large = false): void {
+    const key = `d|${large ? 1 : 0}|${title ?? ''}|${color}|${bg}|${lines.join('\n')}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
     const { ctx, canvas: c } = this;
     ctx.fillStyle = bg; ctx.fillRect(0, 0, c.width, c.height);
-    ctx.fillStyle = color; ctx.font = '600 22px "Courier New", monospace'; ctx.textBaseline = 'top';
-    let y = 14;
-    if (title) { ctx.font = '700 26px "Courier New", monospace'; ctx.fillText(title, 18, y); y += 40; ctx.font = '600 20px "Courier New", monospace'; }
-    for (const l of lines) { ctx.fillText(l, 18, y, c.width - 36); y += 28; }
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    for (let i = 0; i < c.height; i += 4) ctx.fillRect(0, i, c.width, 1.5);
+    ctx.fillStyle = color; ctx.textBaseline = 'top';
+    let y = large ? 18 : 14;
+    if (title) {
+      ctx.font = large ? '700 38px "Courier New", monospace' : '700 26px "Courier New", monospace';
+      ctx.fillText(title, 18, y, c.width - 36);
+      y += large ? 58 : 40;
+    }
+    ctx.font = large ? '700 30px "Courier New", monospace' : '600 20px "Courier New", monospace';
+    for (const l of lines) { ctx.fillText(l, 18, y, c.width - 36); y += large ? 46 : 28; }
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    for (let i = 0; i < c.height; i += 4) ctx.fillRect(0, i, c.width, 1.2);
     this.texture.needsUpdate = true;
   }
   drawStatus(title: string, titleColor: string, bg: string, rows: ScreenIconItem[], footerLines: string[], footerColor: string): void {
@@ -498,12 +503,16 @@ export function decalTexture(kind: DecalKind): THREE.CanvasTexture {
       ctx.fill();
     }
   } else {
-    // biohazard_stencil
+    // biohazard_stencil (yüksek kontrastlı uyarı işareti)
     ctx.save();
     ctx.translate(128, 128);
-    ctx.globalAlpha = 0.62;
-    ctx.strokeStyle = '#c89b1e';
-    ctx.lineWidth = 10;
+    ctx.fillStyle = 'rgba(18, 14, 6, 0.72)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 102, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = '#f2bc28';
+    ctx.lineWidth = 12;
     for (let k = 0; k < 3; k++) {
       const a = (k * Math.PI * 2) / 3 - Math.PI / 2;
       ctx.beginPath();

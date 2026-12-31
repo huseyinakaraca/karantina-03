@@ -70,4 +70,30 @@ describe('Infected archetypes & screamer behavior', () => {
     for (let i = 0; i < 80; i++) z.update(0.05, ctx, [z]);
     expect(hit).toBe(false);
   });
+
+  it('holds dead corpse for ~8s then smoothly fades and despawns without reviving', () => {
+    const w = new CollisionWorld();
+    const ctx = makeCtx(w);
+    const z = new Infected(4, 0, -3.0, 0, 0, 'slow');
+    z.damage(999, 'head', ctx);
+    expect(z.state).toBe('dead');
+    expect(z.isDespawned).toBe(false);
+    // 5 sn sonra hâlâ görünür (bekleme aşaması)
+    for (let i = 0; i < 100; i++) z.update(0.05, ctx, [z]);
+    expect(z.isDespawned).toBe(false);
+    expect(z.isVisualVisible()).toBe(true);
+    // 10.5 sn toplamda tamamen silinir
+    for (let i = 0; i < 110; i++) z.update(0.05, ctx, [z]);
+    expect(z.isDespawned).toBe(true);
+    expect(z.isVisualVisible()).toBe(false);
+    // Tekrar görünür yapmaya çalışınca dirilmez
+    z.setVisualVisible(true);
+    expect(z.isVisualVisible()).toBe(false);
+
+    // Kayıttan dönen ölü düşman doğrudan gizli başlar
+    const z2 = new Infected(5, 0, -4.0, 0, 0, 'slow');
+    z2.markDeadDespawned();
+    expect(z2.isDespawned).toBe(true);
+    expect(z2.isVisualVisible()).toBe(false);
+  });
 });

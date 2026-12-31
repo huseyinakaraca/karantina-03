@@ -24,13 +24,49 @@ export interface RayHit { dist: number; collider: Collider }
 export const STEP_HEIGHT = 0.35;
 export const GRAVITY = 22;
 
+export interface FloorZone {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  y: number;
+  /** Güney ucundan (+maxZ) eğim uzunluğu (m). */
+  rampSouth?: number;
+  /** Kuzey ucundan (-minZ) eğim uzunluğu (m). */
+  rampNorth?: number;
+}
+
 export class CollisionWorld {
   colliders: Collider[] = [];
+  floorZones: FloorZone[] = [];
 
   add(min: [number, number, number], max: [number, number, number], tag: ColliderTag = 'wall'): Collider {
     const c = new Collider(min[0], min[1], min[2], max[0], max[1], max[2], tag);
     this.colliders.push(c);
     return c;
+  }
+
+  addFloorZone(z: FloorZone): FloorZone {
+    this.floorZones.push(z);
+    return z;
+  }
+
+  /** Alçaltılmış/eğimli özel zemin kotunu döndürür (normal alanlarda 0). */
+  baseFloorAt(x: number, z: number): number {
+    let base = 0;
+    for (const fz of this.floorZones) {
+      if (x < fz.minX || x > fz.maxX || z < fz.minZ || z > fz.maxZ) continue;
+      let t = 1;
+      if (fz.rampNorth && z - fz.minZ < fz.rampNorth) {
+        t = Math.min(t, Math.max(0, (z - fz.minZ) / fz.rampNorth));
+      }
+      if (fz.rampSouth && fz.maxZ - z < fz.rampSouth) {
+        t = Math.min(t, Math.max(0, (fz.maxZ - z) / fz.rampSouth));
+      }
+      const fy = fz.y * t;
+      if (fy < base) base = fy;
+    }
+    return base;
   }
 
   /** Işın–kutu kesişimi (slab). Yön normalize olmalı. */
@@ -55,7 +91,7 @@ export class CollisionWorld {
 
   /** Verilen daire altında basılabilecek en yüksek yüzey. */
   groundAt(x: number, z: number, r: number, feetY: number): number {
-    let g = 0;
+    let g = this.baseFloorAt(x, z);
     for (const c of this.colliders) {
       if (!c.enabled || c.tag === 'glass') continue;
       if (c.maxY > feetY + STEP_HEIGHT || c.maxY <= g) continue;

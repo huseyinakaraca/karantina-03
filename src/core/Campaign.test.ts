@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canOpenQuietExit,
   canTriggerVictory,
   computeVentPressure,
   createInitialCampaignState,
@@ -12,7 +13,7 @@ import {
 } from './Campaign';
 
 describe('Campaign 8-chapter state machine', () => {
-  it('blocks early victory until all mandatory milestones and evac door are met', () => {
+  it('gates quiet access on missions and victory on radio and boarding', () => {
     const s = createInitialCampaignState(1);
     expect(canTriggerVictory(s)).toBe(false);
     s.powerOn = true;
@@ -25,7 +26,15 @@ describe('Campaign 8-chapter state machine', () => {
     s.elevatorCalled = true;
     expect(canTriggerVictory(s)).toBe(false); // veri merkezi kararı eksik
 
+    s.terminalUsed = true;
+    s.waterDrained = true;
+    expect(canOpenQuietExit(s)).toBe(false);
     s.dataChoice = 'broadcast';
+    expect(canOpenQuietExit(s)).toBe(true);
+    expect(canTriggerVictory(s)).toBe(false);
+    s.evacRadioCalled = true;
+    expect(canTriggerVictory(s)).toBe(false);
+    s.evacBoarded = true;
     expect(canTriggerVictory(s)).toBe(true);
   });
 
@@ -115,6 +124,8 @@ describe('Campaign 8-chapter state machine', () => {
     expect(getShortObjective(s)).toContain('sigortayı');
     s.powerOn = true;
     expect(getCurrentChapter(s)).toBe(3);
+    expect(getShortObjective(s)).toContain('terminal');
+    s.terminalUsed = true;
     expect(getShortObjective(s)).toContain('Depoda');
   });
 });

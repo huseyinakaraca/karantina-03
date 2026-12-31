@@ -288,17 +288,31 @@ export class Game {
         this.audio.beep(true);
         if (this.level instanceof Level) {
           this.objective = getShortObjective(this.level.campaign);
+          if (this.level.powerOn) {
+            this.hud.toast('Depo geçiş izni onaylandı! Depo kapısı açıldı.', 3.6);
+          } else {
+            this.hud.toast('Depo geçiş izni kaydedildi! Kapıyı açmak için Bakım Geçidinden jeneratörü çalıştır.', 4.2);
+          }
         } else {
           this.objective = 'Bakım geçidinden jeneratör odasına ulaş';
+          this.hud.toast('Güç kesik! Bakım geçidinden jeneratörü çalıştır.', 4.0);
         }
-        this.hud.toast('Güç kesik! Bakım geçidinden jeneratörü çalıştır.', 4.0);
       },
       onPowerOn: () => {
         this.audio.generatorStart(this.level.genPos);
         this.audio.powerSurge(this.level.genPos);
         this.audio.alarm({ x: 0, y: 2.5, z: -7 });
-        this.objective = 'Güvenlik noktasına dön ve depoya geç';
-        this.hud.toast('Jeneratör aktif! Güvenlik kapısının kilidi açıldı.', 4.2);
+        if (this.level instanceof Level) {
+          this.objective = getShortObjective(this.level.campaign);
+          if (this.level.terminalUsed) {
+            this.hud.toast('Jeneratör aktif! Güvenlik kapısının kilidi açıldı.', 4.2);
+          } else {
+            this.hud.toast('Jeneratör aktif! Depo kapısını açmak için güvenlik terminalinden geçiş izni ver.', 4.4);
+          }
+        } else {
+          this.objective = 'Güvenlik noktasına dön ve depoya geç';
+          this.hud.toast('Jeneratör aktif! Güvenlik kapısının kilidi açıldı.', 4.2);
+        }
       },
       onLampOn: (pos) => this.audio.lampOn(pos),
       onAmmoPickup: (amount) => {
@@ -352,8 +366,8 @@ export class Game {
       onResearchLogRead: () => {
         this.audio.beep(true);
         this.hud.toast(
-          'KAYIT 07-B: Krio-kapsül 04 soğutma arızası sonrası biyolojik etken havalandırmaya karıştı. Dr. Arslan acil karantinayı başlattı.',
-          6.0,
+          'KAYIT 07-B — SIZINTI RAPORU\nKrio-kapsül 04 soğutma arızası sonrası biyolojik etken havalandırmaya karıştı.\nDr. Arslan acil karantinayı başlattı; tahliye sistemi enfekteleri hatalı etiketliyor.',
+          7.0,
         );
       },
       onElevatorCalled: () => {
@@ -901,6 +915,7 @@ export class Game {
 
   private fireShot(): void {
     if (this.isPlaytest) this.playtest.recordAmmoSpent(1);
+    if (this.level instanceof Level) this.level.alertEnemiesNoise(this.player.x, this.player.z, 18.0);
     const weapon = this.weapons.active;
     const spec = weapon.spec;
     // İsabet yönü kamera geri tepmesiyle birebir eşleşir
@@ -1060,10 +1075,11 @@ export class Game {
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-4) return false;
 
-    // Kamera yönü kontrolü: arkamdaki veya yan taraftaki nesneler seçilmez (~47° koni)
+    // Kamera yönü kontrolü: arkamdaki veya yan taraftaki nesneler seçilmez
     const fwd = this.player.getForward(new THREE.Vector3());
     const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / len;
-    if (dot < 0.68) return false;
+    const minDot = d < 0.9 ? 0.55 : 0.72;
+    if (dot < minDot) return false;
 
     // Görüş hattı kontrolü: duvar, kapı, cam veya başka bir prop arkasındaki hedef seçilmez
     if (len > 0.45) {
@@ -1095,8 +1111,8 @@ export class Game {
       const len = Math.hypot(dx, dy, dz) || 1;
       const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / len;
       const d = Math.hypot(dx, dz);
-      // Öncelik nişan açısına, ikincil ağırlık yakınlığa verilir
-      const score = (1 - dot) * 2.2 + d * 0.35;
+      // Öncelik kesin bakış açısına, ikincil ağırlık mesafeye verilir
+      const score = (1 - dot) * 4.2 + d * 0.22;
       if (score < bestScore) {
         best = it;
         bestScore = score;
@@ -1142,7 +1158,12 @@ export class Game {
       this.level.world,
       this.settings.fov,
       {
-        onFootstep: (run, crouch) => this.audio.footstep(run, crouch),
+        onFootstep: (run, crouch) => {
+          this.audio.footstep(run, crouch);
+          if (run && this.level instanceof Level) {
+            this.level.alertEnemiesNoise(this.player.x, this.player.z, 8.5);
+          }
+        },
         onLand: () => this.audio.land(),
         onJump: () => this.audio.jump(),
         onFlashlightToggle: () => this.audio.beep(this.player.flashlightOn),
@@ -1171,7 +1192,11 @@ export class Game {
         this.displayedInteractable = this.findNearestInteractable();
       } else if (this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6) {
         this.audio.denied();
-        this.hud.toast('Kapı kilitli! Önce jeneratörü çalıştır.', 2.6);
+        if (this.level instanceof Level && this.level.powerOn && !this.level.terminalUsed) {
+          this.hud.toast('Kapı kilitli! Güvenlik terminalinden depo geçişine izin ver.', 2.8);
+        } else {
+          this.hud.toast('Kapı kilitli! Önce jeneratörü çalıştır.', 2.6);
+        }
       }
     }
 
@@ -1488,7 +1513,9 @@ export class Game {
       const near = this.findNearestInteractable();
       this.displayedInteractable = near;
       const lockedPrompt = !near && this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6
-        ? '[Kilitli] Güvenlik Kapısı — Güç Gerekli'
+        ? (this.level instanceof Level && this.level.powerOn && !this.level.terminalUsed
+          ? '[Kilitli] Güvenlik Kapısı — Terminal Onayı Gerekli'
+          : '[Kilitli] Güvenlik Kapısı — Güç Gerekli')
         : null;
       const active = this.weapons.active;
       this.minimap.update(dt, this.player.x, this.player.z, this.player.yaw, !this.isLookdev);

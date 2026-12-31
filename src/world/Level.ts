@@ -43,10 +43,12 @@ import type { CheckpointId, EffectsQuality, GraphicsProfile } from '../save/Save
 type ZoneId = 'checkpoint' | 'corridor' | 'generator' | 'warehouse' | 'lab' | 'west' | 'datacenter' | 'evac';
 import {
   CampaignState,
+  canOpenQuietExit,
   canTriggerVictory,
   computeVentPressure,
   createInitialCampaignState,
   DataCenterChoice,
+  getMissingMandatoryMissions,
   getTargetPersonnel,
   isPressureSafe,
   isWestHazardCleared,
@@ -120,16 +122,40 @@ export class Level {
   private freightCollider: Collider | null = null;
   private freightLampMat: THREE.MeshStandardMaterial | null = null;
   private freightScreen: ScreenCanvas | null = null;
+  private freightBtnMesh: THREE.Mesh | null = null;
   private freightAnimActive = false;
   private freightAnimT = 0;
   private freightLastStage = '';
+  private freightLastProgress = -1;
   private resStatusTexs: { locked: THREE.CanvasTexture; unlocked: THREE.CanvasTexture } | null = null;
   private resStatusMat: THREE.MeshStandardMaterial | null = null;
   private rackBodyMat: THREE.MeshStandardMaterial | null = null;
   private ventScreen: ScreenCanvas | null = null;
+  private ventWheelA: THREE.Group | null = null;
+  private ventWheelB: THREE.Group | null = null;
+  private ventWheelAngleA = 0;
+  private ventWheelAngleB = 0;
+  private ventWheelTargetA = 0;
+  private ventWheelTargetB = 0;
+  private ventNeedle: THREE.Object3D | null = null;
+  private elevScreen: ScreenCanvas | null = null;
+  private labExitStatusMat: THREE.MeshStandardMaterial | null = null;
+  private labExitStatusTexs: { locked: THREE.CanvasTexture; unlocked: THREE.CanvasTexture } | null = null;
+  private shortcutPanelMat: THREE.MeshStandardMaterial | null = null;
+  private shortcutPanelTexs: { locked: THREE.CanvasTexture; unlocked: THREE.CanvasTexture } | null = null;
+  private shortcutLampMat: THREE.MeshStandardMaterial | null = null;
+  private westWarnMat: THREE.MeshStandardMaterial | null = null;
+  private westWarnTexs: { danger: THREE.CanvasTexture; drained: THREE.CanvasTexture; cut: THREE.CanvasTexture } | null = null;
   private westWaterMesh: THREE.Mesh | null = null;
   private westWaterMat: THREE.ShaderMaterial | null = null;
   private westSparkLight: THREE.PointLight | null = null;
+  private westDrainActive = false;
+  private westDrainAnim = 0;
+  private westPumpLeverPivot: THREE.Group | null = null;
+  private westPumpLampMat: THREE.MeshStandardMaterial | null = null;
+  private westBreakerLeverPivot: THREE.Group | null = null;
+  private westBreakerLampMat: THREE.MeshStandardMaterial | null = null;
+  private westReinforceIndices: number[] = [];
   private westHazardCooldown = 0;
   private evacDaylight: THREE.DirectionalLight | null = null;
   private lightCones: { mat: THREE.ShaderMaterial; vl: VirtualLamp; mesh: THREE.Mesh }[] = [];
@@ -139,6 +165,17 @@ export class Level {
   private breachEnemyIndices: number[] = [];
   private corridorEnemyIdx = -1;
   private labWallMat!: THREE.MeshStandardMaterial;
+  private labCeilingMat!: THREE.MeshStandardMaterial;
+  private prepSouthWallMat!: THREE.MeshStandardMaterial;
+  private cleanCabMat!: THREE.MeshStandardMaterial;
+  private breachPanelLampMat: THREE.MeshStandardMaterial | null = null;
+  private raf04LeftPivot: THREE.Group | null = null;
+  private raf04RightPivot: THREE.Group | null = null;
+  private raf04OpenAnim = 0;
+  private raf04OpenTarget = 0;
+  private raf04LightMat: THREE.MeshStandardMaterial | null = null;
+  private raf04InteriorLight: THREE.PointLight | null = null;
+  private armorVestMats: { fabric: THREE.MeshStandardMaterial; plate: THREE.MeshStandardMaterial; buckle: THREE.MeshStandardMaterial; label: THREE.MeshStandardMaterial } | null = null;
   private rainPoints: THREE.LineSegments | null = null;
   private rainPosAttr: THREE.BufferAttribute | null = null;
   private rainCount = 260;
@@ -156,6 +193,8 @@ export class Level {
   private flickerLights: { light: THREE.PointLight; base: number; seed: number; mat: THREE.MeshStandardMaterial }[] = [];
   private alarmLights: THREE.PointLight[] = [];
   private depotFace!: THREE.Mesh;
+  private depotTexNoPower!: THREE.CanvasTexture;
+  private depotTexNeedApproval!: THREE.CanvasTexture;
   private poweredEntry!: THREE.Texture;
   private exitBeaconMat!: THREE.MeshStandardMaterial;
   private genBeaconMat!: THREE.MeshStandardMaterial;
@@ -173,9 +212,32 @@ export class Level {
   private genScreenMesh: THREE.Mesh | null = null;
   private spareFusePlaceholder: THREE.Object3D | null = null;
   private spareFuseGlb: THREE.Object3D | null = null;
+  private installedFuseGlb: THREE.Object3D | null = null;
+  private fuseLatchPivot: THREE.Group | null = null;
+  private fuseSlotLedMat: THREE.MeshStandardMaterial | null = null;
+  private fuseInstallAnim = 0;
+  private fuseInstallActive = false;
   private fuseStatusLedMat: THREE.MeshStandardMaterial | null = null;
+  private westPumpMotorGrp: THREE.Group | null = null;
+  private westPumpGaugeNeedle: THREE.Object3D | null = null;
+  private westPumpSignMat: THREE.MeshStandardMaterial | null = null;
+  private westPumpSignTexs: { ready: THREE.CanvasTexture; draining: THREE.CanvasTexture; done: THREE.CanvasTexture } | null = null;
+  private westBreakerSignMat: THREE.MeshStandardMaterial | null = null;
+  private westBreakerSignTexs: { armed: THREE.CanvasTexture; cut: THREE.CanvasTexture } | null = null;
+  private breachStatusScreen: ScreenCanvas | null = null;
+  private breachManualScreen: ScreenCanvas | null = null;
+  private quietPanelScreen: ScreenCanvas | null = null;
+  private quietPanelLampMat: THREE.MeshStandardMaterial | null = null;
+  private evacDoorLeftPivot: THREE.Group | null = null;
+  private evacDoorRightPivot: THREE.Group | null = null;
+  private evacVehicleBeaconMat: THREE.MeshStandardMaterial | null = null;
+  private evacDoorAnim = 0;
+  private evacDoorTarget = 0;
+  private evacBoardingActive = false;
+  private evacBoardingT = 0;
   private shotgunWorldAttached = false;
   private smgWorldAttached = false;
+  private rifleWorldAttached = false;
   private genCircuitSignMesh: THREE.Mesh | null = null;
   private genPropsAttached = false;
   private maintPropsAttached = false;
@@ -197,6 +259,7 @@ export class Level {
   private zoneGroups = new Map<ZoneId, THREE.Group>();
   private staticBuckets = new Map<string, { zone: ZoneId; mat: THREE.Material; cast: boolean; geos: THREE.BufferGeometry[] }>();
   private prevPoolLamps = new Set<VirtualLamp>();
+  private litScratch: { vl: VirtualLamp; score: number }[] = [];
   private ownedGeos: THREE.BufferGeometry[] = [];
   private ownedMats: THREE.Material[] = [];
   private ownedTexs: THREE.Texture[] = [];
@@ -228,17 +291,38 @@ export class Level {
       this.ownedMats.push(mat);
     }
 
-    // Laboratuvar için kirli beyaz yüzey malzemesi
+    // Laboratuvar için düşük kabartılı mat boyalı duvar ve pürüzsüz mat tavan malzemesi
     this.labWallMat = new THREE.MeshStandardMaterial({
       color: 0xc8cfc9,
       map: this.mats.concrete.map,
       normalMap: this.mats.concrete.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.72,
+      normalScale: new THREE.Vector2(0.14, 0.14),
+      roughness: 0.88,
       metalness: 0.04,
+      envMapIntensity: 0.25,
     });
     applyWallBreakupShader(this.labWallMat, 'lab');
-    this.ownedMats.push(this.labWallMat);
+    this.labCeilingMat = new THREE.MeshStandardMaterial({
+      color: 0x9aa5a8,
+      roughness: 0.94,
+      metalness: 0.02,
+      envMapIntensity: 0.15,
+    });
+    // Yalnızca hazırlık odası güney duvar yüzü için tek ve tutarlı koyu gri malzeme
+    this.prepSouthWallMat = new THREE.MeshStandardMaterial({
+      color: 0x464e52,
+      roughness: 0.86,
+      metalness: 0.06,
+      envMapIntensity: 0.22,
+    });
+    // Dolap kulpu dokusu olmayan düz mat koyu çelik (RAF 04 iç sırt/rafları ve çıkış terminali çerçevesi için)
+    this.cleanCabMat = new THREE.MeshStandardMaterial({
+      color: 0x283439,
+      roughness: 0.68,
+      metalness: 0.28,
+      envMapIntensity: 0.30,
+    });
+    this.ownedMats.push(this.labWallMat, this.labCeilingMat, this.prepSouthWallMat, this.cleanCabMat);
 
     // Oda grupları
     for (const z of ['checkpoint', 'corridor', 'generator', 'warehouse', 'lab', 'west', 'datacenter', 'evac'] as ZoneId[]) {
@@ -272,7 +356,7 @@ export class Level {
     this.flushStaticBatches();
     this.buildInfected();
     if (isMaintenancePropsLoaded()) this.attachMaintenanceProps();
-    if (isWeaponGlbLoaded('shotgun') || isWeaponGlbLoaded('smg')) this.attachWeaponWorldModels();
+    if (isWeaponGlbLoaded('shotgun') || isWeaponGlbLoaded('smg') || isWeaponGlbLoaded('rifle')) this.attachWeaponWorldModels();
 
     // Yol bulma ızgarası (tüm 8 bölümlük tesis + Veri Merkezi: X -24.0..17.5, Z -56.5..4.5)
     this.nav = new NavGrid(this.world, -24.0, -56.5, 17.5, 4.5, 0.5, 0.4, ['door', 'glass']);
@@ -342,12 +426,47 @@ export class Level {
   private pipe(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, r = 0.065, mat: THREE.Material = this.mats.pipe): void {
     const a = new THREE.Vector3(x1, y1, z1), b = new THREE.Vector3(x2, y2, z2);
     const len = a.distanceTo(b);
+    if (len < 0.002) return;
     const geo = cylGeo(r, r, len, 10, 0.8);
     const mid = a.clone().add(b).multiplyScalar(0.5);
     const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
     const mat4 = new THREE.Matrix4().compose(mid, quat, new THREE.Vector3(1, 1, 1));
     geo.applyMatrix4(mat4);
     this.pushStaticGeo(geo, mat, false);
+  }
+
+  /** Ortak boru güzergâhı: düz borular, eksen hizalı dirsekler ve isteğe bağlı çarpışma hacimleri tek noktadan üretilir. */
+  private pipeRun(
+    points: [number, number, number][],
+    r: number,
+    mat: THREE.Material = this.mats.pipe,
+    addCollider = false,
+  ): void {
+    for (let i = 0; i < points.length - 1; i++) {
+      const [x1, y1, z1] = points[i];
+      const [x2, y2, z2] = points[i + 1];
+      this.pipe(x1, y1, z1, x2, y2, z2, r, mat);
+      if (addCollider) {
+        this.world.add(
+          [Math.min(x1, x2) - r, Math.min(y1, y2) - r, Math.min(z1, z2) - r],
+          [Math.max(x1, x2) + r, Math.max(y1, y2) + r, Math.max(z1, z2) + r],
+          'prop',
+        );
+      }
+      if (i > 0) {
+        const elbow = new THREE.SphereGeometry(r * 1.12, 10, 8);
+        elbow.translate(x1, y1, z1);
+        this.pushStaticGeo(elbow, mat, false);
+      }
+    }
+  }
+
+  /** Ses kaynaklarını (silah, koşma, pompa, kesici) canlı düşmanlara bildirir. */
+  alertEnemiesNoise(x: number, z: number, radius: number): void {
+    const pos = { x, z };
+    for (const inf of this.infected) {
+      if (inf.alive) inf.alertNoise(pos, radius);
+    }
   }
 
   private sign(x: number, y: number, z: number, ry: number, title: string, sub: string, bg: string, fg: string, w = 1.6, h = 0.45): THREE.Mesh {
@@ -366,6 +485,39 @@ export class Level {
     panel.rotation.y = ry;
     (this.zoneGroups.get(this.buildZone) ?? this.scene).add(panel);
     return panel;
+  }
+
+  /** Tavandan 2 kısa metal çubukla asılan, her iki yüzü de düz (aynasız) okunabilen endüstriyel tabela. */
+  private hangingDoubleSign(
+    x: number, y: number, z: number, ry: number, ceilY: number,
+    texFront: THREE.CanvasTexture, texBack: THREE.CanvasTexture,
+    fg: string, w = 2.0, h = 0.46,
+  ): { panel: THREE.Mesh; matFront: THREE.MeshStandardMaterial; matBack: THREE.MeshStandardMaterial } {
+    const pGeo = new THREE.BoxGeometry(w, h, 0.06);
+    const fGeo = new THREE.PlaneGeometry(w - 0.08, h - 0.08);
+    const matFront = new THREE.MeshStandardMaterial({ map: texFront, roughness: 0.55, metalness: 0.12, emissive: new THREE.Color(fg), emissiveMap: texFront, emissiveIntensity: 0.28 });
+    const matBack = new THREE.MeshStandardMaterial({ map: texBack, roughness: 0.55, metalness: 0.12, emissive: new THREE.Color(fg), emissiveMap: texBack, emissiveIntensity: 0.28 });
+    this.ownedGeos.push(pGeo, fGeo);
+    this.ownedMats.push(matFront, matBack);
+    const panel = new THREE.Mesh(pGeo, this.mats.steelDark);
+    const f = new THREE.Mesh(fGeo, matFront);
+    f.position.z = 0.032;
+    const b = new THREE.Mesh(fGeo, matBack);
+    b.position.z = -0.032;
+    b.rotation.y = Math.PI;
+    panel.add(f, b);
+    panel.position.set(x, y, z);
+    panel.rotation.y = ry;
+    const rodLen = Math.max(0.12, ceilY - (y + h / 2));
+    const rodGeo = new THREE.BoxGeometry(0.04, rodLen, 0.04);
+    this.ownedGeos.push(rodGeo);
+    for (const sx of [-w * 0.36, w * 0.36]) {
+      const rod = new THREE.Mesh(rodGeo, this.mats.steelDark);
+      rod.position.set(sx, h / 2 + rodLen / 2, 0);
+      panel.add(rod);
+    }
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(panel);
+    return { panel, matFront, matBack };
   }
 
   private lamp(x: number, y: number, z: number, color: number, intensity: number, dist: number, flicker = false, _castShadow = false, noFixture = false): { light: THREE.PointLight; mat: THREE.MeshStandardMaterial } {
@@ -601,37 +753,68 @@ export class Level {
     this.doors.push(mntDoor);
     (this as { maintenanceDoor: Door }).maintenanceDoor = mntDoor;
 
-    // Güvenlik Terminali (gözlem camı sağ köşesi — başlangıçtan net görünür, kapı açıklığını engellemez)
-    this.solid(1.35, 0.45, -3.35, 1.25, 0.9, 0.62, this.mats.steelDark, 'prop');
-    const monStand = this.decor(1.35, 0.97, -3.44, 0.14, 0.14, 0.12, this.mats.gunBlack, false, 0.5, true);
-    monStand.rotation.y = -0.35;
-    const kb = this.decor(1.24, 0.915, -3.18, 0.44, 0.03, 0.16, this.mats.gunBlack, false, 0.5, true);
-    kb.rotation.y = -0.35;
-    const monBody = this.decor(1.35, 1.24, -3.44, 0.72, 0.46, 0.08, this.mats.gunBlack, false, 0.5, true);
-    monBody.rotation.y = -0.35;
-    this.pipe(1.42, 0.92, -3.50, 1.48, 0.35, -3.86, 0.016, this.mats.cable);
+    // Güvenlik Terminali (gözlem camı sağ köşesi — göz hizasına yakın, oyuncuya dönük, sağlam ayak + klavye + kablo)
+    this.solid(1.38, 0.45, -3.35, 1.24, 0.90, 0.62, this.mats.steelDark, 'prop');
+    const monGroup = new THREE.Group();
+    monGroup.position.set(1.38, 0.90, -3.40);
+    monGroup.rotation.y = -0.44;
+    const baseGeo = new THREE.BoxGeometry(0.32, 0.03, 0.24);
+    const neckGeo = new THREE.BoxGeometry(0.10, 0.26, 0.08);
+    const bodyGeo = new THREE.BoxGeometry(0.76, 0.48, 0.075);
+    const bezelGeo = new THREE.BoxGeometry(0.80, 0.52, 0.04);
+    this.ownedGeos.push(baseGeo, neckGeo, bodyGeo, bezelGeo);
+    const monBase = new THREE.Mesh(baseGeo, this.mats.gunBlack);
+    monBase.position.set(0, 0.015, 0);
+    const monNeck = new THREE.Mesh(neckGeo, this.mats.gunBlack);
+    monNeck.position.set(0, 0.16, -0.02);
+    const monBody = new THREE.Mesh(bodyGeo, this.mats.gunBlack);
+    monBody.position.set(0, 0.46, 0.01);
+    const monBezel = new THREE.Mesh(bezelGeo, this.mats.steelDark);
+    monBezel.position.set(0, 0.46, -0.01);
+    monGroup.add(monBase, monNeck, monBezel, monBody);
+
+    // Detaylı klavye (gövde + tuş bloğu + bilek desteği)
+    const kbBaseGeo = new THREE.BoxGeometry(0.46, 0.022, 0.18);
+    const kbKeysGeo = new THREE.BoxGeometry(0.41, 0.014, 0.11);
+    this.ownedGeos.push(kbBaseGeo, kbKeysGeo);
+    const kbBase = new THREE.Mesh(kbBaseGeo, this.mats.gunBlack);
+    kbBase.position.set(-0.02, 0.011, 0.24);
+    const kbKeys = new THREE.Mesh(kbKeysGeo, this.mats.steelDark);
+    kbKeys.position.set(-0.02, 0.024, 0.22);
+    monGroup.add(kbBase, kbKeys);
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(monGroup);
+    // Arka güç ve veri kablosu duvara iner
+    this.pipe(1.44, 1.24, -3.48, 1.48, 0.92, -3.72, 0.014, this.mats.cable);
+    this.pipe(1.48, 0.92, -3.72, 1.50, 0.22, -3.86, 0.014, this.mats.cable);
+
     this.termScreen = new ScreenCanvas(512, 320);
     if (this.campaign.fusePicked && this.spareFuseGlb) this.spareFuseGlb.visible = false;
     this.updateGeneratorScreen();
     this.renderTerminalScreen();
     void this.loadFluentIcons();
-    const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.4), new THREE.MeshBasicMaterial({ map: this.termScreen.texture }));
-    screenMesh.position.z = 0.043;
+    const screenGeo = new THREE.PlaneGeometry(0.70, 0.42);
+    const screenMat = new THREE.MeshBasicMaterial({ map: this.termScreen.texture });
+    this.ownedGeos.push(screenGeo);
+    this.ownedMats.push(screenMat);
+    const screenMesh = new THREE.Mesh(screenGeo, screenMat);
+    screenMesh.position.z = 0.041;
     monBody.add(screenMesh);
 
     this.interactables.push({
       id: 'terminal',
-      label: '[E] Güvenlik Terminalini İncele',
-      pos: new THREE.Vector3(1.25, 1.2, -3.18),
+      label: '[E] Depo Geçişine İzin Ver',
+      pos: new THREE.Vector3(1.36, 1.36, -3.28),
       radius: 2.3,
       used: false,
       enabled: true,
+      mesh: monBody,
       onUse: () => {
         if (this.terminalUsed) return;
         this.terminalUsed = true;
         this.campaign.terminalUsed = true;
         if (!this.campaign.logsFound.includes('shift_log')) this.campaign.logsFound.push('shift_log');
         if (this.campaign.fusePicked && this.spareFuseGlb) this.spareFuseGlb.visible = false;
+        this.syncSecurityDoorState();
         this.updateGeneratorScreen();
         this.renderTerminalScreen();
         if (this.corridorEnemyIdx >= 0) this.infected[this.corridorEnemyIdx]?.wake(1.2);
@@ -640,14 +823,14 @@ export class Level {
       },
     });
 
-    // Masa yanındaki kasa + başlangıç 9mm yedek mühimmat kutusu (+24 -> yeni oyunda 9/0'dan 9/24'e)
-    const ammoBox = this.makePickupBox(new THREE.Vector3(0.22, 0.70, -3.42), 0xd4a82c, 0x3a4a2a);
-    this.solid(0.22, 0.31, -3.42, 0.86, 0.62, 0.54, this.mats.steel, 'prop');
+    // Masa yanındaki kasa + başlangıç 9mm yedek mühimmat kutusu (bilgisayardan ayrık konum: X=-0.04)
+    const ammoBox = this.makePickupBox(new THREE.Vector3(-0.04, 0.70, -3.42), 0xd4a82c, 0x3a4a2a);
+    this.solid(-0.04, 0.31, -3.42, 0.86, 0.62, 0.54, this.mats.steel, 'prop');
     this.interactables.push({
       id: 'ammo_desk',
       label: '[E] 9mm Mühimmat Al (+24)',
-      pos: new THREE.Vector3(0.22, 0.86, -3.42),
-      radius: 2.2,
+      pos: new THREE.Vector3(-0.04, 0.82, -3.42),
+      radius: 2.1,
       used: false,
       enabled: true,
       mesh: ammoBox,
@@ -661,13 +844,17 @@ export class Level {
       },
     });
 
-    // Batı duvar boruları "BAKIM KESTİRMESİ" tabelasının üstünden geçer (tabela üstü Y=2.84)
-    this.pipe(-4.85, 3.18, 3.8, -4.85, 3.18, -3.8, 0.055);
-    this.pipe(-4.85, 3.04, 3.8, -4.85, 3.04, -3.8, 0.04, this.mats.paintRed);
-    // Tavandan sarkan kalın siyah blok kaldırıldı; yerine duvardan duvara 3 ayrı endüstriyel boru hattı
-    this.pipe(-4.95, 3.22, 2.20, 4.95, 3.22, 2.20, 0.055, this.mats.pipe);
-    this.pipe(-4.95, 3.14, 2.34, 4.95, 3.14, 2.34, 0.042, this.mats.steelDark);
-    this.pipe(-4.95, 3.06, 2.46, 4.95, 3.06, 2.46, 0.032, this.mats.paintRed);
+    // Görsel 2: Duvar ve tavan boruları ayrı yüksekliklerden geçer, köşeler dirsek/flanşla kapanır
+    this.pipeRun([[-4.85, 3.18, 3.88], [-4.85, 3.18, -3.88]], 0.055, this.mats.pipe);
+    this.pipeRun([[-4.85, 3.04, 3.88], [-4.85, 3.04, -3.88]], 0.04, this.mats.paintRed);
+    for (const fz of [3.86, -3.86]) {
+      this.decor(-4.85, 3.18, fz, 0.16, 0.16, 0.06, this.mats.steelDark, false);
+      this.decor(-4.85, 3.04, fz, 0.13, 0.13, 0.06, this.mats.steelDark, false);
+    }
+    // Tavan enine 3 ayrı endüstriyel boru hattı (duvar borularının üstünde/altında boşluklu, uçları flanşlı)
+    this.pipeRun([[-4.88, 3.28, 2.20], [4.88, 3.28, 2.20]], 0.052, this.mats.pipe);
+    this.pipeRun([[-4.88, 3.14, 2.34], [4.88, 3.14, 2.34]], 0.040, this.mats.steelDark);
+    this.pipeRun([[-4.88, 2.94, 2.48], [4.88, 2.94, 2.48]], 0.032, this.mats.paintRed);
     for (const hx of [-3.2, -0.8, 1.6, 3.8]) {
       this.decor(hx, 3.28, 2.33, 0.05, 0.24, 0.36, this.mats.steelDark, false);
     }
@@ -677,10 +864,12 @@ export class Level {
 
     // Okunaklı sektör tabelaları
     this.sign(-0.75, 3.05, -3.84, 0, 'SEKTÖR-7  DEPO GÖZLEM', 'KARANTİNA BÖLGESİ — İZİNSİZ GİRİŞ YASAK', '#111b1b', '#ffba42', 2.4, 0.44);
-    const entrance = this.sign(3.5, 2.82, -3.84, 0, 'DEPO GİRİŞİ', 'GÜÇ GEREKLİ', '#2a0d0b', '#ff5242', 1.45, 0.38);
+    const entrance = this.sign(3.5, 2.82, -3.84, 0, 'DEPO GİRİŞİ', 'GÜÇ GEREKLİ', '#2a0d0b', '#ff5242', 1.65, 0.38);
     this.depotFace = entrance.children[0] as THREE.Mesh;
+    this.depotTexNoPower = signTexture('DEPO GİRİŞİ', 'GÜÇ GEREKLİ', { bg: '#2a0d0b', fg: '#ff5242', border: '#ff5242' });
+    this.depotTexNeedApproval = signTexture('DEPO GİRİŞİ', 'TERMİNAL ONAYI GEREKLİ', { bg: '#261a05', fg: '#ffc83c', border: '#ffc83c' });
     this.poweredEntry = signTexture('DEPO GİRİŞİ', 'KİLİT AÇIK', { bg: '#082116', fg: '#64ff98', border: '#64ff98' });
-    this.ownedTexs.push(this.poweredEntry);
+    this.ownedTexs.push(this.depotTexNoPower, this.depotTexNeedApproval, this.poweredEntry);
     this.sign(4.84, 2.78, 1.0, -Math.PI / 2, 'BAKIM GEÇİDİ →', 'JENERATÖR ODASI', '#0f2726', '#72f0c0', 1.65, 0.4);
     this.sign(-4.84, 2.38, 1.35, Math.PI / 2, 'GÜVENLİK NOKTASI', 'BİRİM 03', '#141f20', '#d8e0e2', 1.55, 0.40);
 
@@ -863,6 +1052,7 @@ export class Level {
           this.fuseStatusLedMat.emissiveIntensity = 0.55;
         }
         this.events.onCampaignNotice?.('Yedek sigorta alındı! Jeneratör panosuna takarak iki devreyi birden çalıştırabilirsin.', 3.8);
+        this.syncFuseSlotLabel();
         this.updateGeneratorScreen();
         this.events.onCampaignChanged?.();
       },
@@ -1010,10 +1200,30 @@ export class Level {
         this.events.onCampaignChanged?.();
       },
     });
+    // Görsel 1: KAPI & SİGORTA panosunun alt sarı kontakları hizasında çerçeveli fiziksel yuva + kilit mandalı + LED
+    const genGrp = this.zoneGroups.get(this.buildZone) ?? this.scene;
+    this.decor(14.8, 0.64, pz + 0.21, 0.36, 0.22, 0.04, this.mats.gunBlack, false);
+    this.decor(14.8, 0.74, pz + 0.23, 0.38, 0.03, 0.05, this.mats.steelDark, false);
+    this.decor(14.8, 0.54, pz + 0.23, 0.38, 0.03, 0.05, this.mats.steelDark, false);
+    const latchPivot = new THREE.Group();
+    latchPivot.position.set(14.8, 0.74, pz + 0.245);
+    const latchGeo = new THREE.BoxGeometry(0.32, 0.035, 0.024);
+    this.ownedGeos.push(latchGeo);
+    const latchBar = new THREE.Mesh(latchGeo, this.mats.steelYellow);
+    latchBar.position.set(0, -0.02, 0.015);
+    latchPivot.add(latchBar);
+    latchPivot.rotation.x = -1.15; // boşken mandal yukarı açık
+    this.fuseLatchPivot = latchPivot;
+    this.fuseSlotLedMat = new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xffaa22, emissiveIntensity: 1.4 });
+    this.ownedMats.push(this.fuseSlotLedMat);
+    const fLed = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 6), this.fuseSlotLedMat);
+    fLed.position.set(14.96, 0.72, pz + 0.24);
+    genGrp.add(latchPivot, fLed);
+
     this.interactables.push({
       id: 'install_fuse',
-      label: '[E] Yedek Sigortayı Tak (Çift Devre)',
-      pos: new THREE.Vector3(14.8, 1.05, pz + 0.22),
+      label: '[E] Sigorta yuvasını incele',
+      pos: new THREE.Vector3(14.8, 0.78, pz + 0.24),
       radius: 2.4,
       used: false,
       enabled: true,
@@ -1022,10 +1232,19 @@ export class Level {
         if (!this.campaign.fusePicked) {
           const it = this.interactables.find((i) => i.id === 'install_fuse');
           if (it) it.used = false;
-          this.events.onCampaignNotice?.('Sigorta eksik! Bakım koridorundaki Yedek Sigorta Panosunu kontrol et.', 3.2);
+          this.events.onCampaignNotice?.(
+            'Devre-2 sigorta yuvası boş! Bakım koridorundaki Yedek Sigorta Panosundan sigortayı al.',
+            3.6,
+          );
           return;
         }
         this.campaign.fuseInstalled = true;
+        if (this.installedFuseGlb) {
+          this.installedFuseGlb.position.z = pz + 0.42;
+          this.installedFuseGlb.visible = true;
+        }
+        this.fuseInstallAnim = 0;
+        this.fuseInstallActive = true;
         this.activateGenerator('both');
       },
     });
@@ -1046,10 +1265,10 @@ export class Level {
         [
           'GÜÇ: %100  (AÇIK)',
           this.campaign.circuitMode === 'both' ? 'DEVRE: ÇİFT AKTİF' : 'DEVRE: KAPI AKTİF',
-          'KAPI: KİLİT AÇIK',
+          this.terminalUsed ? 'KAPI: KİLİT AÇIK' : 'TERMİNAL ONAYI BEKLENİYOR',
         ],
-        '#5aff9a',
-        '#02150a',
+        this.terminalUsed ? '#5aff9a' : '#ffcf48',
+        this.terminalUsed ? '#02150a' : '#181102',
         'JENERATÖR AKTİF',
         true,
       );
@@ -1070,19 +1289,48 @@ export class Level {
     );
   }
 
-  private enableDepotEntry(): void {
+  private syncSecurityDoorState(): void {
+    const mat = this.depotFace?.material as THREE.MeshStandardMaterial | undefined;
+    if (!this.powerOn) {
+      this.securityDoor.setAwaitingApproval(false);
+      this.securityDoor.setLocked(true);
+      if (mat && this.depotTexNoPower && mat.map !== this.depotTexNoPower) {
+        mat.map = mat.emissiveMap = this.depotTexNoPower;
+        mat.emissive.setHex(0xff5242);
+      }
+      return;
+    }
+    if (!this.terminalUsed) {
+      this.securityDoor.setAwaitingApproval(true);
+      this.securityDoor.setLocked(true);
+      if (mat && this.depotTexNeedApproval && mat.map !== this.depotTexNeedApproval) {
+        mat.map = mat.emissiveMap = this.depotTexNeedApproval;
+        mat.emissive.setHex(0xffc83c);
+      }
+      return;
+    }
+    this.securityDoor.setAwaitingApproval(false);
     this.securityDoor.setLocked(false);
-    const mat = this.depotFace.material as THREE.MeshStandardMaterial;
-    mat.map = mat.emissiveMap = this.poweredEntry;
-    mat.emissive.setHex(0x64ff98);
+    if (mat && this.poweredEntry && mat.map !== this.poweredEntry) {
+      mat.map = mat.emissiveMap = this.poweredEntry;
+      mat.emissive.setHex(0x64ff98);
+    }
+  }
+
+  private enableDepotEntry(): void {
+    this.syncSecurityDoorState();
   }
 
   private activateGenerator(mode: 'doors' | 'both' = 'both'): void {
+    const nextMode =
+      mode === 'both' || this.campaign.fuseInstalled || this.campaign.circuitMode === 'lights' ? 'both' : 'doors';
+    // İdempotency: aynı güç durumu ikinci kez tetiklenip ışık/ses/kayıt fırtınası başlatmasın
+    if (this.powerOn && (this.campaign.circuitMode === 'both' || nextMode === this.campaign.circuitMode)) return;
     const firstActivation = !this.powerOn;
     this.powerOn = true;
     this.campaign.powerOn = true;
-    this.campaign.circuitMode = mode === 'both' || this.campaign.fuseInstalled || this.campaign.circuitMode === 'lights' ? 'both' : 'doors';
-    if (this.campaign.circuitMode === 'both') {
+    this.campaign.circuitMode = nextMode;
+    if (firstActivation || this.campaign.circuitMode === 'both') {
       this.seqTimer = 0.25;
       this.seqIndex = 0;
     }
@@ -1090,17 +1338,19 @@ export class Level {
     this.leverPivot.rotation.x = -0.55;
     this.genLeverTarget = 1;
     this.genBeaconMat.emissive.setHex(0x22ee66);
+    if (this.alarmLights[1]) this.alarmLights[1].color.setHex(0x28ff70);
     for (const bm of this.genGlbBeaconMats) {
       bm.color.setHex(0x18aa48);
       bm.emissive.setHex(0x22ee66);
       bm.emissiveIntensity = 1.35;
     }
-    this.updateGeneratorScreen();
     if (this.campaign.fusePicked && this.spareFuseGlb) this.spareFuseGlb.visible = false;
     this.updateGeneratorScreen();
     this.renderTerminalScreen();
     this.setBoomBoxLit(true);
-    this.enableDepotEntry();
+    this.syncSecurityDoorState();
+    this.syncBreachPanels();
+    this.syncQuietPanel();
     if (firstActivation) this.events.onPowerOn();
     else this.events.onCampaignNotice?.('Çift devre aktif! Depo aydınlatması ve güvenlik kapıları tam güçte.', 3.4);
     this.events.onCampaignChanged?.();
@@ -1174,7 +1424,9 @@ export class Level {
     onCollect: () => boolean | void,
   ): void {
     const pos = new THREE.Vector3(x, y, z);
-    const mesh = this.makePickupBox(pos, accentHex, bodyHex);
+    const mesh = id.includes('armor')
+      ? this.createArmorVestModel(new THREE.Vector3(x, Math.max(0, y - 0.14), z))
+      : this.makePickupBox(pos, accentHex, bodyHex);
     this.interactables.push({
       id,
       label,
@@ -1196,27 +1448,67 @@ export class Level {
     });
   }
 
-  private updateFreightScreen(stage: 'jammed' | 'lifting' | 'moving' | 'open'): void {
-    if (!this.freightScreen || this.freightLastStage === stage) return;
+  private updateFreightScreen(stage: 'jammed' | 'lifting' | 'moving' | 'open', progress = 0): void {
+    if (!this.freightScreen) return;
+    const pBucket = Math.round(Math.max(0, Math.min(1, progress)) * 20);
+    if (this.freightLastStage === stage && this.freightLastProgress === pBucket) return;
     this.freightLastStage = stage;
+    this.freightLastProgress = pBucket;
     const statusMap = {
-      jammed: { line: 'YÜK SIKIŞTI', color: '#ffbb44', bg: '#181006', boxX: 0.5 },
-      lifting: { line: 'KALDIRILIYOR', color: '#ffcf55', bg: '#191206', boxX: 0.5 },
-      moving: { line: 'HAT-B’YE TAŞINIYOR', color: '#68e8ff', bg: '#08161a', boxX: 0.34 },
-      open: { line: 'GEÇİŞ AÇIK', color: '#5aff9a', bg: '#051a0f', boxX: 0.2 },
+      jammed: { line: 'YÜK SIKIŞTI', color: '#ffbb44', bg: '#160f05' },
+      lifting: { line: 'KALDIRILIYOR', color: '#ffd055', bg: '#181205' },
+      moving: { line: 'HAT-B’YE TAŞINIYOR', color: '#68e8ff', bg: '#07151a' },
+      open: { line: 'GEÇİŞ AÇIK', color: '#5aff9a', bg: '#051a0f' },
     } as const;
     const st = statusMap[stage];
-    this.freightScreen.draw(
-      [
-        `DURUM: ${st.line}`,
-        'HAT-B  ←───  HAT-A',
-        stage === 'open' ? 'KAPI: KİLİT AÇIK' : '[E] HAT-B’YE YÖNLENDİR',
-      ],
-      st.color,
-      st.bg,
-      'VİNÇ KONTROL · HAT-A/B',
-      true,
-    );
+    const c = this.freightScreen.canvas;
+    const ctx = c.getContext('2d')!;
+    const W = c.width, H = c.height;
+    ctx.fillStyle = st.bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(0, 0, W, 48);
+    ctx.fillStyle = st.color;
+    ctx.font = '700 26px "Courier New", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText('VİNÇ KONTROL · HAT-A/B', 18, 25);
+    ctx.font = '700 28px "Courier New", monospace';
+    ctx.fillText(`DURUM: ${st.line}`, 18, 76);
+
+    // Canlı ray ve yük konumu şeması (solda HAT-B, sağda HAT-A — gerçek sola hareketle eşleşir)
+    const trackL = 78, trackR = W - 78, trackY = 148;
+    ctx.strokeStyle = 'rgba(180,210,220,0.45)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(trackL, trackY);
+    ctx.lineTo(trackR, trackY);
+    ctx.stroke();
+    ctx.fillStyle = stage === 'open' ? '#5aff9a' : '#68e8ff';
+    ctx.font = '700 22px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('HAT-B', trackL, trackY + 34);
+    ctx.fillStyle = '#ffbb44';
+    ctx.fillText('HAT-A', trackR, trackY + 34);
+    ctx.fillStyle = st.color;
+    ctx.font = '700 24px "Courier New", monospace';
+    ctx.fillText('◄ ◄', (trackL + trackR) / 2, trackY - 28);
+    const bx = trackR - (trackR - trackL) * Math.max(0, Math.min(1, progress));
+    const liftOff = stage === 'lifting' || stage === 'moving' ? -10 : 0;
+    ctx.fillStyle = st.color;
+    ctx.fillRect(bx - 18, trackY - 12 + liftOff, 36, 24);
+    ctx.strokeStyle = '#081014';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(bx - 18, trackY - 12 + liftOff, 36, 24);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = stage === 'open' ? '#5aff9a' : '#e6f0f2';
+    ctx.font = '700 22px "Courier New", monospace';
+    ctx.fillText(stage === 'open' ? 'KAPI: KİLİT AÇIK' : '[E] HAT-B’YE YÖNLENDİR', 18, 224);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.20)';
+    for (let i = 0; i < H; i += 4) ctx.fillRect(0, i, W, 1.2);
+    this.freightScreen.texture.needsUpdate = true;
   }
 
   private updateResearchDoorIndicator(unlocked: boolean): void {
@@ -1367,46 +1659,108 @@ export class Level {
     this.decor(-4.15, 0.003, -24.7, 0.10, 0.004, 1.38, this.mats.lineYellow, false);
     this.decor(-2.35, 0.003, -24.7, 0.10, 0.004, 1.38, this.mats.lineYellow, false);
 
-    // Birleşik Yük Yönlendirme Konsolu (zemine ankrajlı tek gövde + kablo kanalı + Hat-A/B canlı ekranı)
+    // Tek Gövdeli Endüstriyel Vinç Kumanda İstasyonu (zemine ankrajlı kaide + eğimli ekran + kablo kanalı + buzlu ikaz lambası)
     const cx = 4.8, cz = -23.5;
-    this.solid(cx, 0.575, cz, 1.24, 1.15, 0.54, this.mats.steelDark, 'prop');
-    this.decor(cx, 0.05, cz, 1.34, 0.10, 0.64, this.mats.steel, false);              // ankraj kaidesi
-    this.decor(cx, 1.28, cz - 0.16, 1.28, 0.28, 0.14, this.mats.steel, false);      // entegre başlık yuvası
-    this.decor(cx + 0.52, 0.62, cz - 0.22, 0.06, 1.24, 0.06, this.mats.pipe, false); // kablo kanalı
-    // Korumalı kumanda düğmesi ve başlık etiketi
-    this.freightLampMat = new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xff4422, emissiveIntensity: 1.6 });
-    this.ownedMats.push(this.freightLampMat);
-    const frLampGeo = new THREE.BoxGeometry(0.18, 0.09, 0.06);
-    this.ownedGeos.push(frLampGeo);
-    const frLamp = new THREE.Mesh(frLampGeo, this.freightLampMat);
-    frLamp.position.set(cx + 0.44, 1.28, cz - 0.08);
-    whGrp.add(frLamp);
+    this.decor(cx, 0.05, cz, 1.28, 0.10, 0.72, this.mats.steel, false);
+    for (const bx of [-0.56, 0.56]) {
+      for (const bz of [-0.28, 0.28]) {
+        this.decor(cx + bx, 0.115, cz + bz, 0.05, 0.03, 0.05, this.mats.steelDark, false);
+      }
+    }
+    this.solid(cx, 0.54, cz, 1.16, 0.88, 0.56, this.mats.steelDark, 'prop');
+    this.decor(cx, 0.52, cz + 0.285, 0.84, 0.58, 0.025, this.mats.steel, false);
+    this.decor(cx + 0.34, 0.54, cz + 0.305, 0.05, 0.10, 0.03, this.mats.gunBlack, false);
+    for (const side of [-1, 1]) {
+      for (let vy = 0; vy < 4; vy++) {
+        this.decor(cx + side * 0.588, 0.36 + vy * 0.075, cz - 0.04, 0.02, 0.024, 0.30, this.mats.gunBlack, false);
+      }
+    }
+    this.decor(cx, 0.54, cz - 0.285, 0.76, 0.56, 0.02, this.mats.steel, false);
+    this.decor(cx + 0.62, 0.32, cz - 0.16, 0.09, 0.08, 0.09, this.mats.steel, false);
+    this.pipe(cx + 0.64, 0.32, cz - 0.16, cx + 0.64, 0.02, cz - 0.16, 0.032, this.mats.pipe);
+    this.pipe(cx + 0.64, 0.32, cz - 0.16, cx + 0.58, 0.32, cz - 0.16, 0.032, this.mats.pipe);
+
+    const headGrp = new THREE.Group();
+    headGrp.position.set(cx, 1.21, cz + 0.02);
+    headGrp.rotation.x = -0.34;
+    const headBoxGeo = new THREE.BoxGeometry(1.18, 0.54, 0.44);
+    const bezelGeo = new THREE.BoxGeometry(0.98, 0.44, 0.05);
+    const frScrGeo = new THREE.PlaneGeometry(0.90, 0.40);
+    const btnRingGeo = new THREE.CylinderGeometry(0.068, 0.074, 0.035, 16);
+    const btnCapGeo = new THREE.CylinderGeometry(0.048, 0.050, 0.045, 16);
+    this.ownedGeos.push(headBoxGeo, bezelGeo, frScrGeo, btnRingGeo, btnCapGeo);
+    const headMesh = new THREE.Mesh(headBoxGeo, this.mats.steelDark);
+    headMesh.castShadow = true;
+    headMesh.receiveShadow = true;
+    const bezelMesh = new THREE.Mesh(bezelGeo, this.mats.steel);
+    bezelMesh.position.set(-0.06, 0.02, 0.21);
+    headGrp.add(headMesh, bezelMesh);
+
     this.freightScreen = new ScreenCanvas(512, 256);
     this.ownedTexs.push(this.freightScreen.texture);
     this.freightLastStage = '';
-    this.updateFreightScreen('jammed');
-    const frScrGeo = new THREE.PlaneGeometry(0.86, 0.42);
+    this.freightLastProgress = -1;
+    this.updateFreightScreen('jammed', 0);
     const frScrMat = new THREE.MeshBasicMaterial({ map: this.freightScreen.texture });
-    this.ownedGeos.push(frScrGeo);
     this.ownedMats.push(frScrMat);
     const frScr = new THREE.Mesh(frScrGeo, frScrMat);
-    frScr.position.set(cx - 0.08, 0.88, cz + 0.275);
-    whGrp.add(frScr);
-    this.sign(cx, 1.54, cz - 0.14, 0, 'YÜK YÖNLENDİRME PANELİ', 'HAT-A → HAT-B VİNÇ KONTROL', '#1e1408', '#ffbb44', 1.32, 0.30);
+    frScr.position.set(-0.06, 0.02, 0.238);
+    headGrp.add(frScr);
+
+    const btnRing = new THREE.Mesh(btnRingGeo, this.mats.steelYellow);
+    btnRing.rotation.x = Math.PI / 2;
+    btnRing.position.set(0.49, -0.02, 0.22);
+    const btnCapMat = new THREE.MeshStandardMaterial({ color: 0x26b85a, emissive: 0x165a2e, emissiveIntensity: 0.65, roughness: 0.35 });
+    this.ownedMats.push(btnCapMat);
+    const btnCap = new THREE.Mesh(btnCapGeo, btnCapMat);
+    btnCap.rotation.x = Math.PI / 2;
+    btnCap.position.set(0.49, -0.02, 0.242);
+    this.freightBtnMesh = btnCap;
+    headGrp.add(btnRing, btnCap);
+    whGrp.add(headGrp);
+
+    for (const sx of [-0.40, 0.40]) {
+      this.decor(cx + sx, 1.48, cz - 0.14, 0.055, 0.22, 0.055, this.mats.steel, false);
+    }
+    this.sign(cx, 1.72, cz - 0.14, 0, 'YÜK YÖNLENDİRME PANELİ', 'HAT-B ← HAT-A VİNÇ KONTROL', '#1e1408', '#ffbb44', 1.32, 0.30);
+
+    // Metal yuvalı, buzlu lensli silindirik ikaz lambası
+    const lampBaseGeo = new THREE.CylinderGeometry(0.082, 0.092, 0.06, 16);
+    const lampLensGeo = new THREE.CylinderGeometry(0.064, 0.068, 0.13, 16);
+    const lampCapGeo = new THREE.CylinderGeometry(0.072, 0.072, 0.02, 16);
+    this.ownedGeos.push(lampBaseGeo, lampLensGeo, lampCapGeo);
+    this.freightLampMat = new THREE.MeshStandardMaterial({
+      color: 0xffaa66,
+      emissive: 0xff5a18,
+      emissiveIntensity: 1.5,
+      roughness: 0.55,
+      metalness: 0.05,
+    });
+    this.ownedMats.push(this.freightLampMat);
+    const frLampGrp = new THREE.Group();
+    frLampGrp.position.set(cx + 0.50, 1.46, cz + 0.06);
+    const lBase = new THREE.Mesh(lampBaseGeo, this.mats.steelDark);
+    const lLens = new THREE.Mesh(lampLensGeo, this.freightLampMat);
+    lLens.position.y = 0.095;
+    const lCap = new THREE.Mesh(lampCapGeo, this.mats.steelDark);
+    lCap.position.y = 0.165;
+    frLampGrp.add(lBase, lLens, lCap);
+    whGrp.add(frLampGrp);
 
     this.interactables.push({
       id: 'freight_panel',
-      label: '[E] Sıkışan Yükü Diğer Hatta Yönlendir',
-      pos: new THREE.Vector3(cx, 1.0, cz + 0.25),
+      label: '[E] Sıkışan Yükü Hat-B’ye Yönlendir',
+      pos: new THREE.Vector3(cx, 1.18, cz + 0.24),
       radius: 2.5,
       used: false,
       enabled: true,
+      mesh: headMesh,
       onUse: () => {
         if (this.campaign.freightRerouted || this.freightAnimActive) return;
         this.freightAnimActive = true;
         this.freightAnimT = 0;
         if (this.freightLampMat) this.freightLampMat.emissive.setHex(0xffaa22);
-        this.updateFreightScreen('lifting');
+        this.updateFreightScreen('lifting', 0);
         this.events.onCampaignNotice?.('Vinç çalıştırıldı! Yük Hat-B’ye taşınıyor...', 3.2);
       },
     });
@@ -1496,89 +1850,264 @@ export class Level {
   // ---------- 5. Araştırma Kanadı (Kirli Beyaz Laboratuvar + Gözlem Camları + Karantina Kaydı + Çığlıkçı) ----------
   private buildResearchWing(): void {
     const H = 3.8, T = 0.25;
-    // Zemin & tavan (X: -6..10, Z: -42..-26)
+    // Zemin & tavan (X: -6..10, Z: -42..-26) — mat tavan (parlak normal kabartısı yok)
     this.decor(2.0, -0.05, -34.0, 16.0, 0.1, 16.0, this.mats.floor, false, 0.25);
-    this.decor(2.0, H + 0.05, -34.0, 16.2, 0.1, 16.2, this.labWallMat, false, 0.25);
+    this.decor(2.0, H + 0.05, -34.0, 16.2, 0.1, 16.2, this.labCeilingMat, false, 0.25);
 
-    // Dış duvarlar: Kuzey (Z=-42), Doğu (X=10), Güney doğu uzantısı (X: 6.125..10.0 — depo köşesiyle çakışmaz)
-    this.solid(2.0, H / 2, -42.0, 16.0, H, T, this.labWallMat);
-    this.solid(10.0, H / 2, -34.0, T, H, 15.75, this.labWallMat);
-    this.solid(8.0625, H / 2, -26.0, 3.875, H, T, this.labWallMat);
+    // Dış duvarlar: Kuzey (Z=-42), Doğu (X=10), Güney doğu uzantısı (X: 6.125..10.0)
+    this.solid(2.0, H / 2, -42.0, 16.0, H, T, this.labWallMat, 'wall', true, 0.25);
+    this.solid(10.0, H / 2, -34.0, T, H, 15.75, this.labWallMat, 'wall', true, 0.25);
+    this.solid(8.0625, H / 2, -26.0, 3.875, H, T, this.labWallMat, 'wall', true, 0.25);
+    // Görsel 6: YALNIZCA hazırlık odasının güney duvar yüzü tek ve tutarlı koyu gri tonda (boşluk ve renk yaması kapalı)
+    this.decor(7.0, H / 2, -25.86, 5.75, H, 0.05, this.prepSouthWallMat, false, 0.25);
 
-    // Batı duvar (X=-6): Z=-35..-33 arası Araştırma Çıkış Kapısı (labExitDoor — asansör terminaliyle açılır)
-    this.solid(-6.0, H / 2, -29.5, T, H, 7.0, this.labWallMat);
-    this.solid(-6.0, H / 2, -38.5, T, H, 7.0, this.labWallMat);
-    this.solid(-6.0, 3.1, -34.0, T, 1.4, 2.0, this.labWallMat);
+    // Batı duvar (X=-6): Z=-35..-33 arası Araştırma Çıkış Kapısı (labExitDoor — çıkış terminaliyle açılır)
+    this.solid(-6.0, H / 2, -29.5, T, H, 7.0, this.labWallMat, 'wall', true, 0.25);
+    this.solid(-6.0, H / 2, -38.5, T, H, 7.0, this.labWallMat, 'wall', true, 0.25);
+    this.solid(-6.0, 3.1, -34.0, T, 1.4, 2.0, this.labWallMat, 'wall', true, 0.25);
 
     const labCol = this.world.add([-6.08, 0, -35.0], [-5.92, 2.4, -33.0], 'door');
-    const labDoor = new Door({ cx: -6.0, cz: -34.0, width: 2.0, height: 2.4, normal: 'x', auto: true, locked: true }, labCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
+    const labDoor = new Door({ cx: -6.0, cz: -34.0, width: 2.0, height: 2.4, normal: 'x', auto: true, locked: true, lampSide: 'right', lampFace: 1, lampY: 2.74 }, labCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
     labDoor.onMove = (open) => this.events.onDoorMove(new THREE.Vector3(-6.0, 1.2, -34.0), open);
     this.scene.add(labDoor.group);
     this.doors.push(labDoor);
     (this as { labExitDoor: Door }).labExitDoor = labDoor;
-    this.sign(-5.84, 2.75, -34.0, Math.PI / 2, 'TAHLİYE & BAKIM KATI', 'TERMİNALDEN AÇILIR', '#121c1e', '#66f0c8', 1.85, 0.42);
+    this.sign(-5.84, 2.86, -34.0, Math.PI / 2, 'TAHLİYE & BAKIM KATI', 'ÇIKIŞ TERMİNALİNDEN AÇILIR', '#121c1e', '#66f0c8', 1.88, 0.38);
+    // Görsel 8: Sabit yön tabelası altında canlı KİLİTLİ / AÇIK durum plakası
+    const lxLocked = signTexture('KİLİTLİ', '60 kPa + TERMİNAL', { bg: '#260b0a', fg: '#ff5c4a', border: '#ff5c4a' }, 256, 96);
+    const lxOpen = signTexture('AÇIK', 'GEÇİŞ SERBEST', { bg: '#0a2415', fg: '#4dff94', border: '#4dff94' }, 256, 96);
+    this.ownedTexs.push(lxLocked, lxOpen);
+    this.labExitStatusTexs = { locked: lxLocked, unlocked: lxOpen };
+    this.labExitStatusMat = new THREE.MeshStandardMaterial({
+      map: lxLocked, emissive: 0xff3b2a, emissiveMap: lxLocked, emissiveIntensity: 0.52, roughness: 0.55,
+    });
+    this.ownedMats.push(this.labExitStatusMat);
+    this.decor(-5.85, 2.50, -34.0, 0.04, 0.24, 0.88, this.mats.steelDark, false);
+    const lxFace = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.20), this.labExitStatusMat);
+    lxFace.position.set(-5.825, 2.50, -34.0);
+    lxFace.rotation.y = Math.PI / 2;
+    this.ownedGeos.push(lxFace.geometry);
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(lxFace);
 
     // İzole Numune & Ekipman Hazırlık Yan Odası (X: 4..10, Z: -42..-26)
-    // Tüm üst kirişler tek hizada (Y: 2.5..3.8) ve boşluksuz birleşik
-    this.solid(4.0, H / 2, -27.55, T, H, 2.9, this.labWallMat);       // Z: -29.0..-26.1
-    this.solid(4.0, 3.15, -30.55, T, 1.3, 3.1, this.labWallMat);      // kapı üstü (Z: -32.1..-29.0)
-    this.solid(4.0, 3.15, -34.8, T, 1.3, 5.4, this.labWallMat);       // cam üstü (Z: -37.5..-32.1, aynı yükseklik!)
-    this.solid(4.0, 0.55, -34.8, T, 1.1, 5.4, this.mats.steel);       // cam altı
-    this.solid(4.0, H / 2, -39.75, T, H, 4.5, this.labWallMat);       // Z: -42.0..-37.5
+    this.solid(4.0, H / 2, -27.55, T, H, 2.9, this.labWallMat, 'wall', true, 0.25);       // Z: -29.0..-26.1
+    this.solid(4.0, 3.15, -30.55, T, 1.3, 3.1, this.labWallMat, 'wall', true, 0.25);      // kapı üstü (Z: -32.1..-29.0)
+    this.solid(4.0, 3.15, -34.8, T, 1.3, 5.4, this.labWallMat, 'wall', true, 0.25);       // cam üstü (Z: -37.5..-32.1)
+    this.solid(4.0, 0.55, -34.8, T, 1.1, 5.4, this.mats.steel);                           // cam altı
+    this.solid(4.0, H / 2, -39.75, T, H, 4.5, this.labWallMat, 'wall', true, 0.25);       // Z: -42.0..-37.5
     const labGlass = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 1.4), this.mats.glass);
     labGlass.rotation.y = Math.PI / 2;
     labGlass.position.set(4.0, 1.80, -34.8);
     this.scene.add(labGlass);
     this.world.add([3.92, 1.1, -37.5], [4.08, 2.5, -32.1], 'glass');
-    // Cam çelik çerçeve çıtaları
     this.decor(4.0, 1.12, -34.8, 0.28, 0.06, 5.4, this.mats.steelDark, false);
     this.decor(4.0, 2.48, -34.8, 0.28, 0.06, 5.4, this.mats.steelDark, false);
     for (const mz of [-37.46, -34.8, -32.14]) {
       this.decor(4.0, 1.80, mz, 0.28, 1.42, 0.06, this.mats.steelDark, false);
     }
 
-    // Hazırlık odası iç ekipmanları (tezgâh, metal dolaplar, numaralı raf, taşıma kapları, tavan tesisatı)
-    // Uzun doğu duvarı çalışma tezgâhı ve iki yüksek metal dolap
+    // Hazırlık odası iç ekipmanları
     this.solid(9.35, 0.45, -34.5, 0.85, 0.90, 4.0, this.mats.steelDark, 'prop');
     this.decor(9.35, 0.92, -34.5, 0.90, 0.05, 4.08, this.mats.steel, false);
     this.solid(9.45, 1.05, -30.2, 0.65, 2.1, 1.15, this.mats.steel, 'prop');
     this.solid(9.45, 1.05, -28.0, 0.65, 2.1, 1.15, this.mats.steelDark, 'prop');
-    // Kuzey duvar numaralı raf ve kapalı taşıma kapları
-    this.solid(7.3, 1.15, -41.2, 2.4, 2.3, 0.72, this.mats.steelDark, 'prop');
-    for (const ry of [0.65, 1.35, 2.05]) {
-      this.decor(7.3, ry, -41.2, 2.46, 0.05, 0.76, this.mats.steel, false);
+
+    // ---------- RAF 04: Açılabilir Çift Kapaklı Ekipman Dolabı (SMG + İlk Yardım + Mühimmat içeride) ----------
+    const labGrp = this.zoneGroups.get(this.buildZone) ?? this.scene;
+    const cabX = 7.3, cabZ = -41.2;
+    this.solid(cabX, 1.15, cabZ - 0.34, 1.56, 2.30, 0.08, this.mats.steelDark, 'prop'); // tam kapalı iç sırt
+    this.solid(cabX - 0.74, 1.15, cabZ, 0.08, 2.30, 0.76, this.mats.steelDark, 'prop'); // sol yan
+    this.solid(cabX + 0.74, 1.15, cabZ, 0.08, 2.30, 0.76, this.mats.steelDark, 'prop'); // sağ yan
+    this.decor(cabX, 2.26, cabZ, 1.56, 0.08, 0.76, this.mats.steelDark, false);         // üst tabla
+    this.decor(cabX, 0.05, cabZ, 1.56, 0.10, 0.76, this.mats.steelDark, false);         // alt tabla
+    this.decor(cabX, 0.68, cabZ - 0.02, 1.40, 0.05, 0.64, this.cleanCabMat, false);      // orta raf (kulpsuz düz çelik)
+    this.decor(cabX, 1.28, cabZ - 0.02, 1.40, 0.05, 0.64, this.cleanCabMat, false);      // üst raf (kulpsuz düz çelik)
+    this.decor(cabX, 1.72, cabZ - 0.27, 1.38, 0.80, 0.04, this.cleanCabMat, false);      // düz silah askı panosu (arka kulp yok)
+    // Sağ bölmede yatay SMG için iki askı pimi (dipçik solda, namlu sağda)
+    this.decor(cabX + 0.04, 1.62, cabZ - 0.20, 0.04, 0.04, 0.12, this.mats.steelYellow, false);
+    this.decor(cabX + 0.42, 1.62, cabZ - 0.20, 0.04, 0.04, 0.12, this.mats.steelYellow, false);
+
+    // Görsel 3: Daha yumuşak iç şerit aydınlatma
+    this.raf04LightMat = new THREE.MeshStandardMaterial({ color: 0x222a2c, emissive: 0xd8f4ff, emissiveIntensity: 0 });
+    this.ownedMats.push(this.raf04LightMat);
+    const stripGeo = new THREE.BoxGeometry(1.12, 0.03, 0.06);
+    this.ownedGeos.push(stripGeo);
+    const strip = new THREE.Mesh(stripGeo, this.raf04LightMat);
+    strip.position.set(cabX, 2.20, cabZ + 0.14);
+    labGrp.add(strip);
+    this.raf04InteriorLight = new THREE.PointLight(0xd8f4ff, 0, 3.8, 2.0);
+    this.raf04InteriorLight.position.set(cabX, 1.82, cabZ + 0.10);
+    labGrp.add(this.raf04InteriorLight);
+
+    const leafGeo = new THREE.BoxGeometry(0.66, 2.10, 0.04);
+    const trimVGeo = new THREE.BoxGeometry(0.05, 2.10, 0.052);
+    const handleGeo = new THREE.BoxGeometry(0.035, 0.22, 0.05);
+    const hingeGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.09, 8);
+    const lockGeo = new THREE.BoxGeometry(0.05, 0.08, 0.035);
+    this.ownedGeos.push(leafGeo, trimVGeo, handleGeo, hingeGeo, lockGeo);
+
+    const mkCabDoor = (side: -1 | 1): THREE.Group => {
+      const pivot = new THREE.Group();
+      pivot.position.set(cabX + side * 0.68, 1.15, cabZ + 0.37);
+      const leaf = new THREE.Mesh(leafGeo, this.mats.steel);
+      leaf.position.x = -side * 0.33;
+      leaf.castShadow = true;
+      leaf.receiveShadow = true;
+      const stile = new THREE.Mesh(trimVGeo, this.mats.steelDark);
+      stile.position.x = -side * 0.64;
+      const handle = new THREE.Mesh(handleGeo, this.mats.steelYellow);
+      handle.position.set(-side * 0.56, 0.02, 0.038);
+      for (const hy of [-0.68, 0.68]) {
+        const hg = new THREE.Mesh(hingeGeo, this.mats.steelDark);
+        hg.position.set(0, hy, 0.012);
+        pivot.add(hg);
+      }
+      if (side === -1) {
+        const lk = new THREE.Mesh(lockGeo, this.mats.gunBlack);
+        lk.position.set(-side * 0.63, 0.02, 0.03);
+        pivot.add(lk);
+      }
+      pivot.add(leaf, stile, handle);
+      labGrp.add(pivot);
+      return pivot;
+    };
+    this.raf04LeftPivot = mkCabDoor(-1);
+    this.raf04RightPivot = mkCabDoor(1);
+
+    // Görsel 3: Tabela üst çerçevenin üstüne yükseltildi ve iki kısa ayakla dolaba sabitlendi
+    for (const bx of [cabX - 0.52, cabX + 0.52]) {
+      this.decor(bx, 2.38, cabZ + 0.24, 0.05, 0.22, 0.05, this.mats.steelDark, false);
     }
-    this.decor(6.65, 0.85, -41.18, 0.56, 0.34, 0.46, this.mats.crateOlive, false);
-    this.decor(7.45, 1.55, -41.18, 0.64, 0.36, 0.48, this.mats.steelYellow, false);
-    this.sign(7.3, 2.62, -41.80, 0, 'RAF 04 · EKİPMAN', 'HAZIRLIK VE DEPOLAMA', '#101d20', '#9ad8e8', 1.75, 0.34);
-    // Tavana bağlı doğu duvar tesisat boruları
-    this.pipe(9.72, 3.45, -26.2, 9.72, 3.45, -41.8, 0.05, this.mats.pipe);
-    this.pipe(9.72, 3.28, -26.2, 9.72, 3.28, -41.8, 0.036, this.mats.paintRed);
+    this.sign(cabX, 2.60, cabZ + 0.26, 0, 'RAF 04 · EKİPMAN', 'HAZIRLIK VE DEPOLAMA', '#101d20', '#9ad8e8', 1.66, 0.36);
+
+    this.interactables.push({
+      id: 'raf04_cabinet',
+      label: '[E] Ekipman Dolabını Aç',
+      pos: new THREE.Vector3(cabX, 1.24, cabZ + 0.42),
+      radius: 2.3,
+      used: false,
+      enabled: true,
+      mesh: this.raf04LeftPivot,
+      onUse: () => {
+        if (this.campaign.raf04Opened) return;
+        this.campaign.raf04Opened = true;
+        this.raf04OpenTarget = 1;
+        if (this.raf04LightMat) this.raf04LightMat.emissiveIntensity = 0.95;
+        if (this.raf04InteriorLight) this.raf04InteriorLight.intensity = 1.15;
+        for (const iid of ['weapon_smg', 'lab_medkit', 'raf04_ammo']) {
+          const item = this.interactables.find((i) => i.id === iid);
+          if (item && !item.used) item.enabled = true;
+        }
+        this.events.onCampaignNotice?.('RAF 04 açıldı! İçeride hafif makineli, ilk yardım ve mühimmat var.', 3.4);
+        this.events.onCampaignChanged?.();
+      },
+    });
+
+    // Görsel 6: Doğu duvar boruları + kuzey/güney uç flanşları
+    this.pipe(9.72, 3.45, -26.05, 9.72, 3.45, -41.92, 0.05, this.mats.pipe);
+    this.pipe(9.72, 3.28, -26.05, 9.72, 3.28, -41.92, 0.036, this.mats.paintRed);
+    for (const fz of [-26.05, -41.90]) {
+      this.decor(9.72, 3.45, fz, 0.16, 0.16, 0.06, this.mats.steelDark, false);
+      this.decor(9.72, 3.28, fz, 0.13, 0.13, 0.06, this.mats.steelDark, false);
+    }
     for (const cz of [-28.5, -33.5, -38.5]) {
       this.decor(9.78, 3.55, cz, 0.16, 0.48, 0.06, this.mats.steelDark, false);
     }
 
-    // Laboratuvar tezgâhları ve zemin yön çizgisi
-    this.decor(0, 0.006, -34.0, 0.12, 0.01, 14.0, this.mats.lineWhite, false);
-    this.decor(-2.8, 0.006, -34.0, 6.0, 0.01, 0.12, this.mats.lineYellow, false);
-    this.solid(-3.8, 0.45, -30.5, 1.3, 0.9, 0.75, this.mats.steelDark, 'prop');
-    this.solid(1.8, 0.48, -37.5, 1.2, 0.96, 0.65, this.mats.steelDark, 'prop');
+    // ---------- Görsel 5: İki Orta Ekipman Grubu + Flanşlı, Çarpışmalı Borular ----------
+    const machineSteel = new THREE.MeshStandardMaterial({ color: 0x3b484e, roughness: 0.56, metalness: 0.34 });
+    this.ownedMats.push(machineSteel);
+    // Grup 1 (Kuzey-orta): HEPA Filtre Ünitesi
+    this.solid(-1.1, 0.88, -37.0, 1.35, 1.76, 1.05, machineSteel, 'prop');
+    this.decor(-1.1, 1.12, -36.46, 0.96, 0.86, 0.05, this.mats.steel, false);
+    this.decor(-1.1, 1.12, -37.54, 0.96, 0.86, 0.05, this.mats.steel, false);
+    this.decor(-1.1, 1.80, -37.0, 1.20, 0.10, 0.90, this.mats.steel, false);
+    this.pipe(-1.1, 1.84, -37.0, -1.1, H, -37.0, 0.16, this.mats.pipe);
+    this.decor(-1.1, 1.86, -37.0, 0.40, 0.08, 0.40, this.mats.steelDark, false); // taban flanşı
+    this.decor(-1.1, H - 0.04, -37.0, 0.42, 0.08, 0.42, this.mats.steelDark, false); // tavan flanşı
+    this.world.add([-1.28, 1.80, -37.18], [-0.92, H, -36.82], 'prop');
+    // Grup 2 (Güney-orta): Hava İşleme Makinesi + yan servis panosu
+    this.solid(-1.1, 0.82, -31.8, 1.35, 1.64, 1.05, machineSteel, 'prop');
+    this.decor(-1.1, 0.96, -31.26, 0.88, 0.72, 0.05, this.mats.steelYellow, false);
+    this.decor(-0.38, 0.82, -31.8, 0.14, 0.92, 0.62, this.cleanCabMat, false);
+    // Küçük kırmızı vana çarkı (servis panelinde okunur endüstriyel detay)
+    const mValveGeo = new THREE.TorusGeometry(0.11, 0.018, 8, 16);
+    this.ownedGeos.push(mValveGeo);
+    const mValve = new THREE.Mesh(mValveGeo, this.mats.paintRed);
+    mValve.rotation.y = Math.PI / 2;
+    mValve.position.set(-0.29, 0.92, -31.8);
+    labGrp.add(mValve);
+    this.pipe(-1.1, 1.68, -31.8, -1.1, H, -31.8, 0.14, this.mats.pipe);
+    this.decor(-1.1, 1.70, -31.8, 0.36, 0.08, 0.36, this.mats.steelDark, false);
+    this.decor(-1.1, H - 0.04, -31.8, 0.38, 0.08, 0.38, this.mats.steelDark, false);
+    this.world.add([-1.26, 1.66, -31.96], [-0.94, H, -31.64], 'prop');
+    // İki makine arası flanşlı yatay bağlantı borusu (çarpışmalı: yürüyerek/zıplayarak içinden geçilmez, çömelerek altından geçilebilir)
+    this.pipe(-1.1, 1.56, -32.32, -1.1, 1.56, -36.48, 0.09, this.mats.pipe);
+    for (const fz of [-32.36, -36.44]) {
+      this.decor(-1.1, 1.56, fz, 0.28, 0.28, 0.08, this.mats.steelDark, false);
+    }
+    this.world.add([-1.20, 1.44, -36.48], [-1.00, 1.68, -32.32], 'prop');
+
+    // Bağlantılı Zemin Çizgileri (beyaz yürüyüş hattı taşınan istasyonlara tam bağlı)
+    this.decor(0.0, 0.003, -27.4, 0.12, 0.004, 2.8, this.mats.lineWhite, false);
+    this.decor(-1.6, 0.003, -28.8, 3.32, 0.004, 0.12, this.mats.lineWhite, false);
+    this.decor(-3.2, 0.003, -34.2, 0.12, 0.004, 10.9, this.mats.lineWhite, false);
+    this.decor(-0.8, 0.003, -34.3, 4.92, 0.004, 0.12, this.mats.lineWhite, false);
+    this.decor(1.6, 0.003, -37.5, 0.12, 0.004, 6.5, this.mats.lineWhite, false);
+    this.decor(-4.55, 0.003, -34.0, 2.75, 0.004, 0.12, this.mats.lineYellow, false);
+    for (const mz of [-37.0, -31.8]) {
+      this.decor(-1.1, 0.003, mz - 0.72, 1.84, 0.004, 0.09, this.mats.lineYellow, false);
+      this.decor(-1.1, 0.003, mz + 0.72, 1.84, 0.004, 0.09, this.mats.lineYellow, false);
+      this.decor(-1.98, 0.003, mz, 0.09, 0.004, 1.52, this.mats.lineYellow, false);
+      this.decor(-0.22, 0.003, mz, 0.09, 0.004, 1.52, this.mats.lineYellow, false);
+    }
+
     this.addCrate(8.6, -38.6, 1.0, 0.95, 1.0, this.mats.crateOlive);
 
-    // 1) Karantina Kaydı Terminali (neden başladığını ve tahliye sisteminin hatasını açıklar)
+    // 1) Görsel 7: Karantina Kaydı Terminali batı duvarına yaslı, yürüyüş çizgisinden çekilmiş, büyük ekranlı
+    this.solid(-5.50, 0.45, -29.8, 0.74, 0.90, 1.24, this.mats.steelDark, 'prop');
+    const tabletStand = new THREE.Group();
+    tabletStand.position.set(-5.52, 0.90, -29.8);
+    tabletStand.rotation.y = Math.PI / 2;
+    const stBaseGeo = new THREE.BoxGeometry(0.38, 0.03, 0.24);
+    const stBackGeo = new THREE.BoxGeometry(0.18, 0.24, 0.03);
+    const tabCaseGeo = new THREE.BoxGeometry(0.74, 0.44, 0.048);
+    const tabScrGeo = new THREE.PlaneGeometry(0.68, 0.38);
+    this.ownedGeos.push(stBaseGeo, stBackGeo, tabCaseGeo, tabScrGeo);
+    const stBase = new THREE.Mesh(stBaseGeo, this.mats.steel);
+    stBase.position.y = 0.015;
+    const stBack = new THREE.Mesh(stBackGeo, this.mats.steelDark);
+    stBack.position.set(0, 0.14, -0.05);
+    stBack.rotation.x = -0.32;
+    const tabBody = new THREE.Mesh(tabCaseGeo, this.mats.gunBlack);
+    tabBody.position.set(0, 0.27, 0.02);
+    tabBody.rotation.x = -0.28;
+    tabBody.castShadow = true;
     const logScr = new ScreenCanvas(512, 256);
     this.ownedTexs.push(logScr.texture);
-    logScr.draw(['GÜNLÜK 07-B — SIZINTI', 'TAHLİYE SİSTEMİ ENFEKTELERİ SAĞLIKLI', 'İŞARETLİYOR! [E] KAYDI OKU'], '#68e8ff', '#06141a', 'ARAŞTIRMA KAYDI');
-    const logPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.36), new THREE.MeshBasicMaterial({ map: logScr.texture }));
-    logPlane.position.set(-3.8, 1.18, -30.1);
-    this.scene.add(logPlane);
+    logScr.draw(
+      ['KRİO-KAPSÜL 04 SIZINTISI', 'TAHLİYE SİSTEMİ HATALI!', '[E] KAYDI OKU'],
+      '#68e8ff',
+      '#06141a',
+      'KARANTİNA KAYDI 07-B',
+      true,
+    );
+    const logScrMat = new THREE.MeshBasicMaterial({ map: logScr.texture });
+    this.ownedMats.push(logScrMat);
+    const logPlane = new THREE.Mesh(tabScrGeo, logScrMat);
+    logPlane.position.z = 0.026;
+    tabBody.add(logPlane);
+    tabletStand.add(stBase, stBack, tabBody);
+    labGrp.add(tabletStand);
+
     this.interactables.push({
       id: 'research_log',
       label: '[E] Karantina Kaydını İncele',
-      pos: new THREE.Vector3(-3.8, 1.0, -30.1),
-      radius: 2.4,
+      pos: new THREE.Vector3(-5.42, 1.18, -29.8),
+      radius: 2.2,
       used: false,
       enabled: true,
+      mesh: tabBody,
       onUse: () => {
         this.logRead = true;
         this.campaign.logRead = true;
@@ -1586,28 +2115,75 @@ export class Level {
         this.events.onResearchLogRead?.();
         this.events.onCampaignChanged?.();
         const it = this.interactables.find((i) => i.id === 'research_log');
-        if (it) it.used = false; // tekrar okunabilir
+        if (it) it.used = false;
       },
     });
 
-    // 1B) Bölüm 4: Havalandırma Basınç Bulmacası (2 geri alınabilir vana + canlı gösterge + oda içi ipucu)
-    this.solid(-4.6, 0.55, -36.0, 0.55, 1.1, 2.2, this.mats.steelDark, 'prop');
+    // 1B) Görsel 8: Havalandırma Kontrol Konsolu kapıdan ~2.2 m sağda batı duvarına yaslı, aynı dikey eksende hizalı
+    const vcZ = -37.2;
+    this.solid(-5.56, 0.56, vcZ, 0.62, 1.12, 2.15, this.mats.steelDark, 'prop');
+    // Dış kenar boruları yazıları kesmeden kelepçeli ve çarpışmalı tavana çıkar
+    for (const pz of [vcZ + 1.02, vcZ - 1.02]) {
+      this.pipe(-5.68, 1.12, pz, -5.68, H, pz, 0.055, this.mats.pipe);
+      this.decor(-5.80, 2.0, pz, 0.14, 0.08, 0.16, this.mats.steelDark, false);
+      this.decor(-5.80, 3.1, pz, 0.14, 0.08, 0.16, this.mats.steelDark, false);
+      this.world.add([-5.78, 1.12, pz - 0.08], [-5.58, H, pz + 0.08], 'prop');
+    }
     this.ventScreen = new ScreenCanvas(512, 256);
     this.renderVentScreen();
-    const ventPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.42), new THREE.MeshBasicMaterial({ map: this.ventScreen.texture }));
-    ventPlane.position.set(-4.3, 1.38, -36.0);
+    const ventPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.42), new THREE.MeshBasicMaterial({ map: this.ventScreen.texture }));
+    ventPlane.position.set(-5.23, 1.38, vcZ);
     ventPlane.rotation.y = Math.PI / 2;
-    this.scene.add(ventPlane);
-    this.sign(-5.82, 2.25, -36.0, Math.PI / 2, 'HAVALANDIRMA HEDEFİ: 60 kPa', 'VANA A (+20) · VANA B (-10) · GERİ ALINABİLİR', '#0b181c', '#68e8ff', 2.2, 0.44);
+    labGrp.add(ventPlane);
+    this.sign(-5.82, 2.48, vcZ, Math.PI / 2, 'HAVALANDIRMA HEDEFİ: 60 kPa', 'VANA A (+20) · VANA B (-10)', '#0b181c', '#68e8ff', 2.05, 0.40);
+
+    const gaugeGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.05, 20);
+    const needleGeo = new THREE.BoxGeometry(0.015, 0.10, 0.02);
+    this.ownedGeos.push(gaugeGeo, needleGeo);
+    const gauge = new THREE.Mesh(gaugeGeo, this.mats.steel);
+    gauge.rotation.z = Math.PI / 2;
+    gauge.position.set(-5.26, 1.88, vcZ);
+    const needlePivot = new THREE.Group();
+    needlePivot.position.set(-5.22, 1.88, vcZ);
+    const needle = new THREE.Mesh(needleGeo, this.mats.paintRed);
+    needle.position.y = 0.04;
+    needlePivot.add(needle);
+    this.ventNeedle = needlePivot;
+    labGrp.add(gauge, needlePivot);
+
+    const mkWheel = (vz: number, mat: THREE.Material): THREE.Group => {
+      const wGrp = new THREE.Group();
+      wGrp.position.set(-5.20, 0.88, vz);
+      const rimGeo = new THREE.TorusGeometry(0.18, 0.024, 8, 20);
+      const spokeGeo = new THREE.BoxGeometry(0.022, 0.34, 0.026);
+      const hubGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.08, 12);
+      this.ownedGeos.push(rimGeo, spokeGeo, hubGeo);
+      const rim = new THREE.Mesh(rimGeo, mat);
+      rim.rotation.y = Math.PI / 2;
+      const sp1 = new THREE.Mesh(spokeGeo, this.mats.steelDark);
+      const sp2 = new THREE.Mesh(spokeGeo, this.mats.steelDark);
+      sp2.rotation.x = Math.PI / 2;
+      const hub = new THREE.Mesh(hubGeo, this.mats.steel);
+      hub.rotation.z = Math.PI / 2;
+      wGrp.add(rim, sp1, sp2, hub);
+      labGrp.add(wGrp);
+      return wGrp;
+    };
+    this.ventWheelA = mkWheel(vcZ + 0.65, this.mats.steelYellow);
+    this.ventWheelB = mkWheel(vcZ - 0.65, this.mats.paintRed);
+    this.syncVentGauge();
+
     this.interactables.push({
       id: 'vent_valve_a',
       label: '[E] Vana A Çevir (+20 kPa)',
-      pos: new THREE.Vector3(-4.2, 1.0, -35.2),
+      pos: new THREE.Vector3(-5.12, 0.90, vcZ + 0.65),
       radius: 2.2,
       used: false,
       enabled: true,
+      mesh: this.ventWheelA,
       onUse: () => {
         this.campaign.valveA = (this.campaign.valveA + 1) % 4;
+        this.ventWheelTargetA += Math.PI / 2;
         this.updateVentPuzzle();
         const it = this.interactables.find((i) => i.id === 'vent_valve_a');
         if (it) it.used = false;
@@ -1616,32 +2192,41 @@ export class Level {
     this.interactables.push({
       id: 'vent_valve_b',
       label: '[E] Vana B Çevir (-10 kPa)',
-      pos: new THREE.Vector3(-4.2, 1.0, -36.8),
+      pos: new THREE.Vector3(-5.12, 0.90, vcZ - 0.65),
       radius: 2.2,
       used: false,
       enabled: true,
+      mesh: this.ventWheelB,
       onUse: () => {
         this.campaign.valveB = (this.campaign.valveB + 1) % 4;
+        this.ventWheelTargetB += Math.PI / 2;
         this.updateVentPuzzle();
         const it = this.interactables.find((i) => i.id === 'vent_valve_b');
         if (it) it.used = false;
       },
     });
 
-    // 2) Tahliye Asansörü Güvenlik Terminali (basınç 60 kPa olunca açılır, çığlıkçıyı tetikler)
-    const elevScr = new ScreenCanvas(512, 256);
-    this.ownedTexs.push(elevScr.texture);
-    elevScr.draw(['TAHLİYE PROTOKOLÜ', 'BASINÇ: 60 kPa GEREKLİ', '[E] TAHLİYE ASANSÖRÜNÜ ÇAĞIR'], '#ffbb44', '#160d04', 'GÜVENLİK TERMİNALİ');
-    const elevPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.36), new THREE.MeshBasicMaterial({ map: elevScr.texture }));
-    elevPlane.position.set(1.8, 1.25, -37.14);
-    this.scene.add(elevPlane);
+    // 2) Görsel 4: Çıkış Terminali kuzey boş duvarına paralel yaslandı (sağlam ayak, çerçeve, fiziksel kumanda, ortalı tabela)
+    const exX = 1.6, exZ = -41.52;
+    this.solid(exX, 0.48, exZ, 1.32, 0.96, 0.68, this.mats.steelDark, 'prop');
+    this.decor(exX, 1.08, exZ - 0.08, 0.22, 0.24, 0.14, this.mats.gunBlack, false); // sağlam ekran ayağı
+    this.decor(exX, 1.38, exZ - 0.06, 1.04, 0.56, 0.10, this.cleanCabMat, false);    // düz ekran çerçevesi (kulpsuz)
+    this.decor(exX + 0.48, 1.02, exZ + 0.18, 0.16, 0.08, 0.16, this.mats.steelYellow, false); // fiziksel düğme
+    this.elevScreen = new ScreenCanvas(512, 256);
+    this.ownedTexs.push(this.elevScreen.texture);
+    this.renderElevScreen();
+    const elevPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.46), new THREE.MeshBasicMaterial({ map: this.elevScreen.texture }));
+    elevPlane.position.set(exX, 1.38, exZ - 0.005);
+    labGrp.add(elevPlane);
+    this.sign(exX, 2.02, -41.82, 0, 'ÇIKIŞ TERMİNALİ', 'TAHLİYE & BAKIM KATI', '#0a1f1c', '#5affc0', 1.44, 0.34);
     this.interactables.push({
       id: 'elevator_terminal',
-      label: '[E] Tahliye Asansörünü Çağır',
-      pos: new THREE.Vector3(1.8, 1.0, -37.1),
-      radius: 2.5,
+      label: '[E] Tahliye Çıkışını Aç',
+      pos: new THREE.Vector3(exX, 1.32, exZ + 0.08),
+      radius: 2.4,
       used: false,
       enabled: true,
+      mesh: elevPlane,
       onUse: () => {
         if (this.elevatorCalled) return;
         if (!this.campaign.pressureStabilized) {
@@ -1653,7 +2238,8 @@ export class Level {
         this.elevatorCalled = true;
         this.campaign.elevatorCalled = true;
         this.labExitDoor.setLocked(false);
-        elevScr.draw(['TAHLİYE ÇAĞRILDI', 'BATI KAPISI: AÇIK', 'DİKKAT: ÇIĞLIKÇI TESPİTİ!'], '#ff5544', '#180505', 'ALARM AKTİF');
+        this.syncLabExitIndicator();
+        this.renderElevScreen();
         if (this.labScreamerIdx >= 0) {
           this.infected[this.labScreamerIdx]?.wake(0);
         }
@@ -1662,30 +2248,89 @@ export class Level {
       },
     });
 
-    // Riskli İzole Odada Keşif 2: Hafif Makineli Silah (SMG yerde) + İlk Yardım (tezgâhta) + Zırh (raf yanında)
-    this.addPickup('weapon_smg', '[E] Hafif Makineli Silah Al', 7.4, 0.08, -34.0, 0x55d8ff, 0x1a2c36, () => {
+    // RAF 04 içi ekipmanlar (dolap kapalıyken enabled: false — ilk E yalnızca dolabı açar)
+    this.addPickup('weapon_smg', '[E] Hafif Makineli Silah Al', cabX + 0.22, 1.66, cabZ - 0.14, 0x55d8ff, 0x1a2c36, () => {
       this.events.onWeaponPickup?.('smg');
     });
-    this.addPickup('lab_medkit', '[E] İlk Yardım Kiti (+35 Sağlık)', 9.15, 0.98, -33.6, 0x35e082, 0x22382c, () =>
+    const smgIt = this.interactables.find((i) => i.id === 'weapon_smg');
+    if (smgIt) { smgIt.enabled = false; smgIt.radius = 2.1; }
+
+    this.addPickup('lab_medkit', '[E] İlk Yardım Kiti (+35 Sağlık)', cabX - 0.32, 0.78, cabZ + 0.06, 0x35e082, 0x22382c, () =>
       this.events.onMedkitPickup(35),
     );
+    const lmkIt = this.interactables.find((i) => i.id === 'lab_medkit');
+    if (lmkIt) { lmkIt.enabled = false; lmkIt.radius = 2.0; }
+
+    this.addPickup('raf04_ammo', '[E] Mühimmat Paketi', cabX + 0.32, 0.78, cabZ + 0.06, 0x88cc44, 0x263820, () => {
+      this.events.onAmmoPickup(24);
+    });
+    const raIt = this.interactables.find((i) => i.id === 'raf04_ammo');
+    if (raIt) { raIt.enabled = false; raIt.radius = 2.0; }
+
+    // Zırh yeleği (raf yanında yerde, 3B taktik yelek modeli)
     this.addPickup('lab_armor', '[E] Zırh Yeleği (+25 Zırh)', 6.8, 0.14, -38.4, 0x4cb8ff, 0x162d3d, () =>
       this.events.onArmorPickup ? this.events.onArmorPickup(25) : true,
     );
 
-    // Soğuk laboratuvar tavan lambaları + tezgâh üstü yerel sıcak çalışma ışığı
-    this.lamp(-1.5, H - 0.06, -30.0, 0xe4f6ff, 6.2, 14, false, false);
-    this.lamp(0.5, H - 0.06, -37.0, 0xdcf2ff, 6.0, 14, true, false);
+    // Soğuk laboratuvar tavan lambaları + Görsel 6: doğu duvarına 2 metal konsolla sabitlenmiş sıcak beyaz armatür
+    this.lamp(-1.5, H - 0.06, -30.0, 0xe4f6ff, 5.4, 14, false, false);
+    this.lamp(0.5, H - 0.06, -37.0, 0xdcf2ff, 5.2, 14, true, false);
     this.lamp(7.2, H - 0.06, -34.0, 0xdceef8, 3.8, 10, false, false);
-    this.lamp(9.05, 2.55, -34.5, 0xffd2a0, 3.2, 6.5, false, false);
+    for (const wz of [-34.72, -34.28]) {
+      this.decor(9.62, 2.55, wz, 0.56, 0.05, 0.05, this.mats.steelDark, false);
+    }
+    this.lamp(9.35, 2.55, -34.5, 0xffd2a0, 3.0, 6.5, false, false);
   }
 
   // ---------- 6. Batı Bakım Katı & Başlangıca Kestirme ----------
   private buildWestMaintenanceShortcut(): void {
     const H = 3.6, T = 0.25;
-    // Zemin & tavan (X: -15..-6, Z: -42..2 + X: -6..-5 bağlantısı Z: -4..2)
-    this.decor(-10.5, -0.05, -20.0, 9.0, 0.1, 44.0, this.mats.floor, false, 0.25);
-    this.decor(-10.5, H + 0.05, -20.0, 9.2, 0.1, 44.2, this.mats.concrete, false, 0.25);
+    const midX = -10.5; // Gerçek yürünebilir orta eksen (-14.875 .. -6.125)
+
+    // Görsel 4, 5, 6, 9: 20 cm derinliğinde su havzası (Z: -26.8..-20.2), her iki uçta eşit 1.4 m eğimli rampa
+    const basinN = -26.8, basinS = -20.2, rampLen = 1.4, basinDepth = -0.20;
+    const flatN = basinN + rampLen; // -25.4
+    const flatS = basinS - rampLen; // -21.6
+    this.decor(midX, -0.05, (-42.0 + basinN) / 2, 9.0, 0.1, basinN - -42.0, this.mats.floor, false, 0.25); // kuru kuzey (-42..-26.8)
+    this.decor(midX, basinDepth - 0.05, (flatN + flatS) / 2, 9.0, 0.1, flatS - flatN, this.mats.floor, false, 0.25); // havza düz tabanı
+    this.decor(midX, -0.05, (basinS + 2.0) / 2, 9.0, 0.1, 2.0 - basinS, this.mats.floor, false, 0.25); // kuru güney (-20.2..+2.0)
+    this.world.addFloorZone({ minX: -15.0, maxX: -6.0, minZ: basinN, maxZ: basinS, y: basinDepth, rampNorth: rampLen, rampSouth: rampLen });
+
+    // Eğimli rampalar (boşluksuz birleşim, doğru UV ölçeği — uzamış doku/siyah yarık yok)
+    const rampHyp = Math.hypot(rampLen, Math.abs(basinDepth));
+    const rampAngle = Math.atan2(Math.abs(basinDepth), rampLen);
+    const westGrp = this.zoneGroups.get(this.buildZone) ?? this.scene;
+    const mkRamp = (cz: number, sign: 1 | -1) => {
+      const geo = new THREE.PlaneGeometry(9.0, rampHyp);
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 9.0 * 0.25, uv.getY(i) * rampHyp * 0.25);
+      this.ownedGeos.push(geo);
+      const m = new THREE.Mesh(geo, this.mats.floor);
+      m.rotation.set(-Math.PI / 2 - sign * rampAngle, 0, 0);
+      m.position.set(midX, basinDepth * 0.5, cz);
+      m.receiveShadow = true;
+      westGrp.add(m);
+    };
+    mkRamp(basinN + rampLen / 2, 1);  // kuzey rampa (Z: -26.8..-25.4)
+    mkRamp(basinS - rampLen / 2, -1); // güney rampa (Z: -21.6..-20.2)
+
+    // Görsel 5: Sarı yön çizgisi orta eksende (X=-10.5) kuru zemin, her iki rampa ve havza tabanında kesintisiz devam eder
+    const wetLineMat = new THREE.MeshStandardMaterial({ color: 0x6f5a1e, roughness: 0.36, metalness: 0.08 });
+    this.ownedMats.push(wetLineMat);
+    this.decor(midX, 0.003, (-41.95 + basinN) / 2, 0.12, 0.004, basinN - -41.95, this.mats.lineYellow, false);
+    this.decor(midX, 0.003, (basinS + 1.8) / 2, 0.12, 0.004, 1.8 - basinS, this.mats.lineYellow, false);
+    this.decor(midX, basinDepth + 0.006, (flatN + flatS) / 2, 0.12, 0.004, flatS - flatN + 0.06, wetLineMat, false);
+    for (const [rcz, sgn] of [[basinN + rampLen / 2, 1], [basinS - rampLen / 2, -1]] as const) {
+      const rlGeo = new THREE.PlaneGeometry(0.12, rampHyp + 0.04);
+      this.ownedGeos.push(rlGeo);
+      const rl = new THREE.Mesh(rlGeo, wetLineMat);
+      rl.rotation.set(-Math.PI / 2 - sgn * rampAngle, 0, 0);
+      rl.position.set(midX, basinDepth * 0.5 + 0.006, rcz);
+      westGrp.add(rl);
+    }
+
+    // Tavan ve doğu kestirme bağlantısı
+    this.decor(midX, H + 0.05, -20.0, 9.2, 0.1, 44.2, this.mats.concrete, false, 0.25);
     this.decor(-5.5, -0.05, -1.0, 1.0, 0.1, 6.2, this.mats.floor, false, 0.25);
     this.decor(-5.5, H + 0.05, -1.0, 1.2, 0.1, 6.2, this.mats.concrete, false, 0.25);
 
@@ -1695,16 +2340,16 @@ export class Level {
     this.solid(-15.0, 3.0, -28.0, T, 1.2, 2.0, this.mats.concreteBlock);
     this.solid(-10.125, H / 2, 2.0, 10.0, H, T, this.mats.concreteBlock);
 
-    // Bölüm 6: Veri Merkezi Kapısı (Batı Bakım su/elektrik tehlikesi giderilince açılır)
+    // Bölüm 6: Veri Merkezi Kapısı
     const dcCol = this.world.add([-15.08, 0, -29.0], [-14.92, 2.4, -27.0], 'door');
-    const dcDoor = new Door({ cx: -15.0, cz: -28.0, width: 2.0, height: 2.4, normal: 'x', auto: true, locked: true }, dcCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
+    const dcDoor = new Door({ cx: -15.0, cz: -28.0, width: 2.0, height: 2.4, normal: 'x', auto: true, locked: true, lampSide: 'right', lampFace: 1, lampY: 2.68 }, dcCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
     dcDoor.onMove = (open) => this.events.onDoorMove(new THREE.Vector3(-15.0, 1.2, -28.0), open);
     this.scene.add(dcDoor.group);
     this.doors.push(dcDoor);
     (this as { dataCenterDoor: Door }).dataCenterDoor = dcDoor;
-    this.sign(-14.82, 2.1, -28.0, Math.PI / 2, 'VERİ MERKEZİ →', 'SU/ELEKTRİK TEHLİKESİNİ GİDER', '#0c1820', '#68e8ff', 2.0, 0.44);
+    this.sign(-14.84, 2.68, -28.0, Math.PI / 2, 'VERİ MERKEZİ', 'SU/ELEKTRİK TEHLİKESİNİ GİDER', '#0c1820', '#68e8ff', 1.92, 0.40);
 
-    // Bölüm 5: Su Basmış Elektrik Bölümü (Z: -26.2..-20.8) + 2 Çözüm (Suyu Tahliye Et / Elektriği Kes)
+    // Görsel 5: Kirli soğuk gri-mavi yarı saydam su shader'ı (alttaki rampalar & çizgi görünür; tahliyede tamamen kaybolur)
     const waterNormal = this.mats.floor.normalMap ?? null;
     const waterMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -1714,9 +2359,8 @@ export class Level {
         uNormalMap: { value: waterNormal },
         uHasNormal: { value: waterNormal ? 1.0 : 0.0 },
         uSpark: { value: 1.0 },
-        uDeepColor: { value: new THREE.Color(0x0b2630) },
-        uShallowColor: { value: new THREE.Color(0x1f6275) },
-        uSparkColor: { value: new THREE.Color(0x5ae6ff) },
+        uDrain: { value: 0.0 },
+        uSparkColor: { value: new THREE.Color(0x6ad8ff) },
       },
       vertexShader: `
         uniform float uTime;
@@ -1725,7 +2369,7 @@ export class Level {
         void main() {
           vUv = uv;
           vec3 p = position;
-          p.z += sin(p.x * 2.1 + uTime * 2.3) * 0.008 + cos(p.y * 2.6 - uTime * 1.9) * 0.006;
+          p.z += sin(p.x * 2.2 + uTime * 2.1) * 0.004 + cos(p.y * 2.5 - uTime * 1.8) * 0.003;
           vec4 wp = modelMatrix * vec4(p, 1.0);
           vWorldPos = wp.xyz;
           gl_Position = projectionMatrix * viewMatrix * wp;
@@ -1736,81 +2380,261 @@ export class Level {
         uniform sampler2D uNormalMap;
         uniform float uHasNormal;
         uniform float uSpark;
-        uniform vec3 uDeepColor;
-        uniform vec3 uShallowColor;
+        uniform float uDrain;
         uniform vec3 uSparkColor;
         varying vec2 vUv;
         varying vec3 vWorldPos;
         void main() {
-          vec2 uv1 = vUv * vec2(4.2, 2.7) + vec2(uTime * 0.045, uTime * 0.025);
-          vec2 uv2 = vUv * vec2(3.1, 3.8) - vec2(uTime * 0.032, -uTime * 0.041);
+          vec2 p = (vUv - vec2(0.5, 0.5)) * vec2(2.04, 2.04);
+          vec2 drainCenter = mix(vec2(0.0, 0.0), vec2(0.76, -0.52), uDrain);
+          float dist = length((p - drainCenter) * vec2(1.0, 1.15));
+          float maxR = mix(1.22, 0.0, uDrain * 1.02);
+          float edgeMask = smoothstep(maxR, maxR - 0.20, dist);
+          // Kıyı derinliği: rampalarda daha sığ ve saydam
+          float shore = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
+          float mask = edgeMask * mix(0.35, 1.0, shore);
+          if (mask < 0.01) discard;
+
+          vec2 uv1 = vUv * vec2(4.0, 2.8) + vec2(uTime * 0.035, uTime * 0.02);
+          vec2 uv2 = vUv * vec2(3.2, 3.6) - vec2(uTime * 0.028, -uTime * 0.033);
           vec3 n1 = uHasNormal > 0.5 ? texture2D(uNormalMap, uv1).xyz * 2.0 - 1.0 : vec3(sin(uv1.x * 16.0), cos(uv1.y * 16.0), 1.0) * 0.2;
           vec3 n2 = uHasNormal > 0.5 ? texture2D(uNormalMap, uv2).xyz * 2.0 - 1.0 : vec3(cos(uv2.x * 14.0), sin(uv2.y * 14.0), 1.0) * 0.2;
-          vec3 n = normalize(vec3((n1.xy + n2.xy) * 0.62, 1.0));
+          vec3 n = normalize(vec3((n1.xy + n2.xy) * 0.42, 1.0));
           vec3 toCam = cameraPosition - vWorldPos;
           vec3 viewDir = length(toCam) > 1e-4 ? normalize(toCam) : vec3(0.0, 1.0, 0.0);
           float fresnel = pow(max(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 1e-4), 3.0);
           vec3 halfDir = normalize(normalize(vec3(0.2, 1.0, -0.15)) + viewDir);
-          float spec = pow(max(dot(n.xzy, halfDir), 1e-4), 48.0);
-          float dCenter = length(vUv - vec2(0.52, 0.48));
-          float ripple = 0.5 + 0.5 * sin(dCenter * 22.0 - uTime * 3.8 + n.x * 3.2);
-          // Doğal organik elektrik kıvılcımı (düzenli nokta ızgarası yerine ince kırıklı şerit)
-          float boltWave = abs(vUv.y - 0.5 + 0.14 * sin(vUv.x * 13.0 + uTime * 9.0) + 0.06 * cos(vUv.x * 29.0 - uTime * 17.0));
-          float arcFlash = step(0.55, sin(uTime * 19.0) * sin(uTime * 11.7));
-          float arc = smoothstep(0.032, 0.0, boltWave) * smoothstep(0.45, 0.05, dCenter) * arcFlash * uSpark;
-          vec3 col = mix(vec3(0.03, 0.09, 0.12), vec3(0.09, 0.25, 0.30), fresnel * 0.7 + ripple * 0.14);
-          col += vec3(0.35, 0.62, 0.74) * spec * 0.42;
-          col += uSparkColor * (arc * 1.1 + fresnel * 0.16 * uSpark);
-          float alpha = clamp(0.76 + fresnel * 0.18 + spec * 0.10, 0.0, 0.94);
+          float spec = pow(max(dot(n.xzy, halfDir), 1e-4), 56.0);
+
+          float boltWave = abs(vUv.y - 0.5 + 0.11 * sin(vUv.x * 15.0 + uTime * 11.0) + 0.05 * cos(vUv.x * 31.0 - uTime * 19.0));
+          float arcFlash = step(0.66, sin(uTime * 17.5) * sin(uTime * 11.3));
+          float arc = smoothstep(0.022, 0.0, boltWave) * smoothstep(0.45, 0.05, length(vUv - 0.5)) * arcFlash * uSpark;
+
+          vec3 col = mix(vec3(0.04, 0.07, 0.09), vec3(0.10, 0.17, 0.21), fresnel * 0.65);
+          col += vec3(0.32, 0.48, 0.56) * spec * 0.36;
+          col += uSparkColor * (arc * 1.4 + fresnel * 0.06 * uSpark);
+          float alpha = clamp((0.36 + fresnel * 0.22 + spec * 0.10 + arc * 0.45) * mask, 0.0, 0.72);
           gl_FragColor = vec4(col, alpha);
         }
       `,
     });
     this.westWaterMat = waterMat;
     this.ownedMats.push(waterMat);
-    const waterGeo = new THREE.PlaneGeometry(8.4, 5.4, 24, 16);
+    const waterGeo = new THREE.PlaneGeometry(8.8, basinS - basinN - 0.2, 28, 20);
     this.ownedGeos.push(waterGeo);
     this.westWaterMesh = new THREE.Mesh(waterGeo, waterMat);
     this.westWaterMesh.rotation.x = -Math.PI / 2;
-    this.westWaterMesh.position.set(-10.5, 0.03, -23.5);
-    this.scene.add(this.westWaterMesh);
-    this.westSparkLight = new THREE.PointLight(0x44d8ff, 3.2, 7.5, 2);
-    this.westSparkLight.position.set(-10.5, 0.65, -23.5);
-    this.scene.add(this.westSparkLight);
-    this.sign(-10.5, 2.3, -26.8, 0, 'DİKKAT: SU BASMIŞ ELEKTRİK', 'SUYU TAHLİYE ET VEYA ELEKTRİĞİ KES', '#241404', '#ffcc33', 2.4, 0.46);
+    this.westWaterMesh.position.set(midX, -0.045, (basinN + basinS) / 2);
+    westGrp.add(this.westWaterMesh);
 
-    this.solid(-7.2, 0.55, -29.2, 0.45, 1.1, 0.45, this.mats.steelDark, 'prop');
+    // Koyu ıslak kenar izi (su tahliye edildikten sonra kalır)
+    const wetEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0x161e22, roughness: 0.28, metalness: 0.08, transparent: true, opacity: 0.52, depthWrite: false,
+    });
+    this.ownedMats.push(wetEdgeMat);
+    this.decor(midX, basinDepth + 0.002, (flatN + flatS) / 2, 8.7, 0.002, flatS - flatN - 0.1, wetEdgeMat, false);
+
+    // Gider ızgarası (havza tabanının doğu duvar tarafındaki en alçak emiş noktası)
+    const drainX = -6.70, drainZ = -25.0;
+    this.decor(drainX, basinDepth + 0.006, drainZ, 0.84, 0.012, 0.84, this.mats.steelDark, false);
+    for (let gi = -2; gi <= 2; gi++) {
+      this.decor(drainX + gi * 0.14, basinDepth + 0.014, drainZ, 0.035, 0.01, 0.74, this.mats.steel, false);
+    }
+
+    this.westSparkLight = new THREE.PointLight(0x44d8ff, 2.2, 6.8, 2);
+    this.westSparkLight.position.set(midX, 0.48, (basinN + basinS) / 2);
+    this.scene.add(this.westSparkLight);
+
+    // Görsel 4: Koridor orta eksenine (X=-10.5) ve her iki yaklaşımda okunacak yüksekliğe (Y=2.66) ortalanmış uyarı tabelası
+    const wDanger = signTexture('DİKKAT · ELEKTRİKLİ SU', 'Pompayı çalıştır veya elektriği kes', { bg: '#241404', fg: '#ffcc33', border: '#ffcc33' });
+    const wDrained = signTexture('SU TAHLİYE EDİLDİ', 'Geçiş güvenli', { bg: '#082014', fg: '#5aff9a', border: '#5aff9a' });
+    const wCut = signTexture('ELEKTRİK KESİLDİ', 'Geçiş güvenli', { bg: '#082014', fg: '#5aff9a', border: '#5aff9a' });
+    this.ownedTexs.push(wDanger, wDrained, wCut);
+    this.westWarnTexs = { danger: wDanger, drained: wDrained, cut: wCut };
+    const ws = this.hangingDoubleSign(midX, 2.66, (basinN + basinS) / 2, 0, H, wDanger, wDanger, '#ffcc33', 2.45, 0.44);
+    this.westWarnMat = ws.matFront;
+    (ws.panel.children[1] as THREE.Mesh).material = ws.matFront;
+
+    // Görsel 6 & 9: Yeniden modellenen kompakt endüstriyel tahliye pompası (cıvatalı şase, motor, gövde, manometre, bağlı lamba)
+    const pumpX = -6.58, pumpZ = -28.4;
+    this.solid(pumpX, 0.08, pumpZ, 0.86, 0.16, 1.06, this.mats.steelDark, 'prop'); // cıvatalı şase
+    for (const bx of [-0.36, 0.36]) {
+      for (const bz of [-0.46, 0.46]) {
+        this.decor(pumpX + bx, 0.175, pumpZ + bz, 0.05, 0.03, 0.05, this.mats.steel, false);
+      }
+    }
+    this.solid(pumpX, 0.44, pumpZ, 0.72, 0.56, 0.88, this.mats.steelDark, 'prop');
+    const motorGrp = new THREE.Group();
+    motorGrp.position.set(pumpX, 0.88, pumpZ);
+    const motorGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.46, 14);
+    const voluteGeo = new THREE.CylinderGeometry(0.20, 0.20, 0.18, 14);
+    const coupGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.12, 10);
+    const pumpGaugeGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.045, 16);
+    const pNeedleGeo = new THREE.BoxGeometry(0.012, 0.068, 0.016);
+    const pumpLampGeo = new THREE.SphereGeometry(0.048, 10, 8);
+    const lampHoodGeo = new THREE.CylinderGeometry(0.072, 0.072, 0.055, 12);
+    this.ownedGeos.push(motorGeo, voluteGeo, coupGeo, pumpGaugeGeo, pNeedleGeo, pumpLampGeo, lampHoodGeo);
+    const motor = new THREE.Mesh(motorGeo, this.mats.steelYellow);
+    motor.rotation.x = Math.PI / 2;
+    motor.position.z = -0.10;
+    const coup = new THREE.Mesh(coupGeo, this.mats.steel);
+    coup.rotation.x = Math.PI / 2;
+    coup.position.z = 0.18;
+    const volute = new THREE.Mesh(voluteGeo, this.cleanCabMat);
+    volute.rotation.x = Math.PI / 2;
+    volute.position.z = 0.30;
+    motorGrp.add(motor, coup, volute);
+    this.westPumpMotorGrp = motorGrp;
+
+    // Gövdeye fiziksel olarak bağlı manometre + hareketli iğne
+    const pGauge = new THREE.Mesh(pumpGaugeGeo, this.mats.steel);
+    pGauge.rotation.z = Math.PI / 2;
+    pGauge.position.set(pumpX - 0.34, 0.90, pumpZ + 0.28);
+    const pgNeedle = new THREE.Group();
+    pgNeedle.position.set(pumpX - 0.38, 0.90, pumpZ + 0.28);
+    const pnMesh = new THREE.Mesh(pNeedleGeo, this.mats.paintRed);
+    pnMesh.position.y = 0.028;
+    pgNeedle.add(pnMesh);
+    this.westPumpGaugeNeedle = pgNeedle;
+
+    // Gövdeye bağlı metal yuvalı durum lambası (kopuk değil!)
+    this.westPumpLampMat = new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xffaa22, emissiveIntensity: 1.5 });
+    this.ownedMats.push(this.westPumpLampMat);
+    const pHood = new THREE.Mesh(lampHoodGeo, this.mats.steelDark);
+    pHood.rotation.z = Math.PI / 2;
+    pHood.position.set(pumpX - 0.36, 0.98, pumpZ - 0.28);
+    const pLamp = new THREE.Mesh(pumpLampGeo, this.westPumpLampMat);
+    pLamp.position.set(pumpX - 0.39, 0.98, pumpZ - 0.28);
+
+    const pLever = new THREE.Group();
+    pLever.position.set(pumpX - 0.36, 0.56, pumpZ);
+    const pArmGeo = new THREE.BoxGeometry(0.24, 0.04, 0.04);
+    const pKnobGeo = new THREE.BoxGeometry(0.05, 0.05, 0.14);
+    this.ownedGeos.push(pArmGeo, pKnobGeo);
+    const pArm = new THREE.Mesh(pArmGeo, this.mats.steel);
+    pArm.position.x = -0.12;
+    const pKnob = new THREE.Mesh(pKnobGeo, this.mats.paintRed);
+    pKnob.position.x = -0.24;
+    pLever.add(pArm, pKnob);
+    pLever.rotation.z = -0.35;
+    this.westPumpLeverPivot = pLever;
+    westGrp.add(motorGrp, pGauge, pgNeedle, pHood, pLamp, pLever);
+
+    // Ortak pipeRun ile 90° dirsekli, kelepçeli, flanşlı emiş ve çıkış boruları (tam gider ızgarası merkezine iner)
+    this.pipeRun([
+      [pumpX, 0.42, pumpZ + 0.44],
+      [-6.22, 0.42, pumpZ + 0.44],
+      [-6.22, 0.42, drainZ],
+      [drainX, 0.42, drainZ],
+      [drainX, basinDepth + 0.012, drainZ],
+    ], 0.058, this.mats.pipe, false);
+    this.decor(drainX, basinDepth + 0.02, drainZ, 0.18, 0.04, 0.18, this.mats.steelDark, false); // gider bağlantı flanşı
+    // Duvara bağlı çıkış hattı
+    this.pipeRun([[pumpX + 0.18, 0.92, pumpZ - 0.10], [-6.14, 0.92, pumpZ - 0.10], [-6.14, 2.2, pumpZ - 0.10]], 0.046, this.mats.pipe, false);
+    for (const cz of [-27.2, -26.0]) {
+      this.decor(-6.16, 0.42, cz, 0.14, 0.16, 0.06, this.mats.steelDark, false);
+    }
+
+    // Görsel 9: Pompa duvar tabelası canlı durum metni (HAZIR -> TAHLİYE EDİLİYOR -> TAHLİYE TAMAMLANDI)
+    const psReady = signTexture('TAHLİYE POMPASI', 'HAZIR · [E] ÇALIŞTIR', { bg: '#0e1d16', fg: '#72ffaa', border: '#72ffaa' });
+    const psDraining = signTexture('TAHLİYE POMPASI', 'TAHLİYE EDİLİYOR...', { bg: '#211906', fg: '#ffcc44', border: '#ffcc44' });
+    const psDone = signTexture('TAHLİYE POMPASI', 'TAHLİYE TAMAMLANDI', { bg: '#082014', fg: '#5aff9a', border: '#5aff9a' });
+    this.ownedTexs.push(psReady, psDraining, psDone);
+    this.westPumpSignTexs = { ready: psReady, draining: psDraining, done: psDone };
+    const pSign = this.sign(-6.14, 1.58, pumpZ, -Math.PI / 2, 'TAHLİYE POMPASI', 'HAZIR · [E] ÇALIŞTIR', '#0e1d16', '#72ffaa', 1.24, 0.30);
+    this.westPumpSignMat = (pSign.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    this.westPumpSignMat.map = this.westPumpSignMat.emissiveMap = psReady;
+
     this.interactables.push({
       id: 'drain_west_water',
-      label: '[E] Suyu Tahliye Et (Alt Yol)',
-      pos: new THREE.Vector3(-7.2, 1.0, -29.0),
+      label: '[E] Tahliye Pompasını Çalıştır',
+      pos: new THREE.Vector3(pumpX - 0.34, 0.88, pumpZ),
       radius: 2.4,
       used: false,
       enabled: true,
+      mesh: motor,
       onUse: () => {
         if (this.campaign.waterDrained) return;
         this.campaign.waterDrained = true;
-        if (this.westWaterMesh) this.westWaterMesh.visible = false;
+        this.westDrainActive = true;
         if (this.westSparkLight) this.westSparkLight.intensity = 0;
+        if (this.westPumpLampMat) this.westPumpLampMat.emissive.setHex(0x28ff78);
+        this.syncPumpSign('draining');
+        this.syncWestWarnSign();
+        this.syncBreachPanels();
+        this.syncQuietPanel();
+        this.alertEnemiesNoise(pumpX, pumpZ, 16.0);
+        this.wakeWestReinforcementsOnce();
         this.dataCenterDoor.setLocked(false);
-        this.events.onCampaignNotice?.('Su tahliye edildi! Elektrik tehlikesi bitti, Veri Merkezi kapısı açıldı.', 3.8);
+        this.events.onCampaignNotice?.('Pompa çalıştı! Su gidere çekiliyor, Veri Merkezi kapısı açıldı.', 3.8);
         this.events.onCampaignChanged?.();
       },
     });
-    this.solid(-13.8, 0.55, -29.2, 0.45, 1.1, 0.45, this.mats.steelDark, 'prop');
+
+    // Görsel 7: Elektrik Kesici panosu + tabelanın dışından geçen ayrı elektrik kablo kanalı
+    this.solid(-14.74, 1.18, -30.2, 0.28, 1.18, 0.72, this.mats.steelDark, 'prop');
+    this.decor(-14.59, 1.24, -30.2, 0.03, 0.74, 0.56, this.mats.steelYellow, false);
+    // Kablo kanalı panonun üst YAN köşesinden (Z=-30.52) çıkar, tabelayı kesmez, ayrı elektrik kanalına bağlanır
+    this.decor(-14.76, 1.80, -30.50, 0.09, 0.08, 0.09, this.mats.steel, false);
+    this.pipeRun([
+      [-14.76, 1.80, -30.50],
+      [-14.76, 2.98, -30.50],
+      [-14.76, 2.98, -41.80],
+    ], 0.030, this.mats.cable, false);
+    this.decor(-14.76, 2.98, -30.50, 0.14, 0.14, 0.14, this.mats.steelDark, false); // bağlantı buat kutusu
+
+    const bLampGeo = new THREE.SphereGeometry(0.05, 10, 8);
+    this.ownedGeos.push(bLampGeo);
+    this.westBreakerLampMat = new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xff3322, emissiveIntensity: 1.6 });
+    this.ownedMats.push(this.westBreakerLampMat);
+    const bHood = new THREE.Mesh(lampHoodGeo, this.mats.steelDark);
+    bHood.rotation.z = Math.PI / 2;
+    bHood.position.set(-14.56, 1.48, -30.40);
+    const bLamp = new THREE.Mesh(bLampGeo, this.westBreakerLampMat);
+    bLamp.position.set(-14.53, 1.48, -30.40);
+    const bLever = new THREE.Group();
+    bLever.position.set(-14.57, 1.12, -30.02);
+    const bArmGeo = new THREE.BoxGeometry(0.22, 0.04, 0.04);
+    const bGripGeo = new THREE.BoxGeometry(0.05, 0.055, 0.18);
+    this.ownedGeos.push(bArmGeo, bGripGeo);
+    const bArm = new THREE.Mesh(bArmGeo, this.mats.steel);
+    bArm.position.x = 0.11;
+    const bGrip = new THREE.Mesh(bGripGeo, this.mats.paintRed);
+    bGrip.position.x = 0.22;
+    bLever.add(bArm, bGrip);
+    bLever.rotation.z = 0.55;
+    this.westBreakerLeverPivot = bLever;
+    westGrp.add(bHood, bLamp, bLever);
+
+    const bsArmed = signTexture('ELEKTRİK KESİCİ', '[E] ŞALTERİ İNDİR', { bg: '#241304', fg: '#ffcc44', border: '#ffcc44' });
+    const bsCut = signTexture('ELEKTRİK KESİCİ', 'HAT KESİLDİ (GÜVENLİ)', { bg: '#082014', fg: '#5aff9a', border: '#5aff9a' });
+    this.ownedTexs.push(bsArmed, bsCut);
+    this.westBreakerSignTexs = { armed: bsArmed, cut: bsCut };
+    const bSign = this.sign(-14.84, 2.02, -30.12, Math.PI / 2, 'ELEKTRİK KESİCİ', '[E] ŞALTERİ İNDİR', '#241304', '#ffcc44', 1.12, 0.30);
+    this.westBreakerSignMat = (bSign.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    this.westBreakerSignMat.map = this.westBreakerSignMat.emissiveMap = bsArmed;
+
     this.interactables.push({
       id: 'cut_west_power',
       label: '[E] Batı Elektrik Kesicisini İndir',
-      pos: new THREE.Vector3(-13.8, 1.0, -29.0),
+      pos: new THREE.Vector3(-14.50, 1.16, -30.2),
       radius: 2.4,
       used: false,
       enabled: true,
+      mesh: bGrip,
       onUse: () => {
         if (this.campaign.westPowerCut) return;
         this.campaign.westPowerCut = true;
         if (this.westSparkLight) this.westSparkLight.intensity = 0;
+        if (this.westBreakerLampMat) this.westBreakerLampMat.emissive.setHex(0x28ff78);
+        this.syncBreakerSign();
+        this.syncWestWarnSign();
+        this.syncBreachPanels();
+        this.syncQuietPanel();
+        this.alertEnemiesNoise(-14.5, -30.2, 16.0);
+        this.wakeWestReinforcementsOnce();
         this.dataCenterDoor.setLocked(false);
-        this.events.onCampaignNotice?.('Batı elektrik hattı kesildi! Geçiş güvenli, Veri Merkezi kapısı açıldı.', 3.8);
+        this.events.onCampaignNotice?.('Batı elektrik hattı kesildi! Arklar söndü, Veri Merkezi kapısı açıldı.', 3.8);
         this.events.onCampaignChanged?.();
       },
     });
@@ -1819,23 +2643,42 @@ export class Level {
     this.solid(-13.25, H / 2, -42.0, 3.6, H, T, this.mats.concreteBlock);
     this.solid(-7.25, H / 2, -42.0, 2.6, H, T, this.mats.concreteBlock);
     this.solid(-10.0, 3.05, -42.0, 3.0, 1.1, T, this.mats.concreteBlock);
+    // Görsel 11: Tahliye holünün yüksek tavanı (5.4 m) ile arasındaki güney üst duvar boşluğu kapatıldı
+    this.solid(-10.0, 4.5, -42.0, 10.0, 1.8, T, this.mats.concreteBlock);
 
     const brCol = this.world.add([-11.5, 0, -42.08], [-8.5, 2.5, -41.92], 'door');
-    const brDoor = new Door({ cx: -10.0, cz: -42.0, width: 3.0, height: 2.5, normal: 'z', auto: true, locked: true }, brCol, this.mats.steelYellow, this.mats.steelDark, this.mats.hazard);
+    const brDoor = new Door({ cx: -10.0, cz: -42.0, width: 3.0, height: 2.5, normal: 'z', auto: true, locked: true, lampSide: 'right', lampFace: 1, lampY: 2.94 }, brCol, this.mats.steelYellow, this.mats.steelDark, this.mats.hazard);
     brDoor.onMove = (open) => this.events.onDoorMove(new THREE.Vector3(-10.0, 1.25, -42.0), open);
     this.scene.add(brDoor.group);
     this.doors.push(brDoor);
     (this as { breachDoor: Door }).breachDoor = brDoor;
 
-    // Bölüm 7: Sıkışan Servis Kapısı Manuel Kolu + Bakım Kestirme Geçersiz Kılma Paneli
-    this.solid(-8.0, 0.55, -41.0, 0.45, 1.1, 0.4, this.mats.steelDark, 'prop');
+    // Görsel 10: Sağdaki panel = Manuel Kapı Kolu, Soldaki terminal = Tahliye Öncesi Sistem & Görev Kontrol Noktası
+    this.breachPanelLampMat = new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xff3322, emissiveIntensity: 1.4 });
+    this.ownedMats.push(this.breachPanelLampMat);
+    const brLampGeo = new THREE.SphereGeometry(0.038, 10, 8);
+    const brBtnGeo = new THREE.BoxGeometry(0.14, 0.06, 0.045);
+    this.ownedGeos.push(brLampGeo, brBtnGeo);
+
+    this.solid(-7.4, 0.72, -41.72, 0.80, 1.44, 0.34, this.mats.steelDark, 'prop');
+    this.breachManualScreen = new ScreenCanvas(512, 256);
+    this.ownedTexs.push(this.breachManualScreen.texture);
+    const mrFace = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.32), new THREE.MeshBasicMaterial({ map: this.breachManualScreen.texture }));
+    mrFace.position.set(-7.4, 1.20, -41.54);
+    const mrLamp = new THREE.Mesh(brLampGeo, this.breachPanelLampMat);
+    mrLamp.position.set(-7.10, 1.38, -41.53);
+    const mrBtn = new THREE.Mesh(brBtnGeo, this.mats.steelYellow);
+    mrBtn.position.set(-7.4, 0.88, -41.53);
+    westGrp.add(mrFace, mrLamp, mrBtn);
+    this.pipeRun([[-7.4, 1.44, -41.74], [-7.4, H, -41.74]], 0.025, this.mats.cable);
     this.interactables.push({
       id: 'clear_breach_door',
       label: '[E] Sıkışan Tahliye Kapısını Elle Aç',
-      pos: new THREE.Vector3(-8.0, 1.0, -40.8),
+      pos: new THREE.Vector3(-7.4, 1.14, -41.50),
       radius: 2.4,
       used: false,
       enabled: true,
+      mesh: mrFace,
       onUse: () => {
         if (this.campaign.dataChoice === null) {
           const it = this.interactables.find((i) => i.id === 'clear_breach_door');
@@ -1846,42 +2689,66 @@ export class Level {
         if (this.campaign.breachCleared) return;
         this.campaign.breachCleared = true;
         this.breachDoor.setLocked(false);
+        this.syncBreachPanels();
         this.events.onCampaignNotice?.('Sıkışan kapı elle açıldı! Tahliye holüne ilerle.', 3.2);
         this.events.onCampaignChanged?.();
       },
     });
-    this.solid(-13.6, 0.55, -39.2, 0.45, 1.1, 0.4, this.mats.steelDark, 'prop');
+
+    this.solid(-12.6, 0.72, -41.72, 0.86, 1.44, 0.34, this.mats.steelDark, 'prop');
+    this.breachStatusScreen = new ScreenCanvas(512, 256);
+    this.ownedTexs.push(this.breachStatusScreen.texture);
+    const byFace = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.36), new THREE.MeshBasicMaterial({ map: this.breachStatusScreen.texture }));
+    byFace.position.set(-12.6, 1.18, -41.54);
+    const byLamp = new THREE.Mesh(brLampGeo, this.breachPanelLampMat);
+    byLamp.position.set(-12.26, 1.38, -41.53);
+    const byReader = this.decor(-12.6, 0.86, -41.53, 0.16, 0.10, 0.04, this.mats.gunBlack, false, 0.5, true);
+    westGrp.add(byFace, byLamp);
+    this.pipeRun([[-12.6, 1.44, -41.74], [-12.6, H, -41.74]], 0.025, this.mats.cable);
+    this.syncBreachPanels();
     this.interactables.push({
       id: 'breach_override',
-      label: '[E] Bakım Kestirme Bypass’ı İle Kapıyı Aç',
-      pos: new THREE.Vector3(-13.6, 1.0, -39.2),
+      label: '[E] Tahliye Sistem & Görev Durumunu Kontrol Et',
+      pos: new THREE.Vector3(-12.6, 1.14, -41.50),
       radius: 2.4,
       used: false,
       enabled: true,
+      mesh: byReader,
       onUse: () => {
-        if (this.campaign.dataChoice === null) {
-          const it = this.interactables.find((i) => i.id === 'breach_override');
-          if (it) it.used = false;
-          this.events.onCampaignNotice?.('Bypass pasif! Önce Veri Merkezindeki personel kaydını çözümle.', 3.4);
-          return;
+        const it = this.interactables.find((i) => i.id === 'breach_override');
+        if (it) it.used = false;
+        this.syncBreachPanels();
+        const missing = getMissingMandatoryMissions(this.campaign);
+        if (missing.length > 0) {
+          const m = missing[0];
+          this.events.onCampaignNotice?.(`Sessiz çıkış kilitli (${missing.length} görev eksik). İlk eksik: ${m.label} (${m.location}).`, 4.4);
+        } else {
+          this.events.onCampaignNotice?.('Tüm ana görevler tamam! Sessiz bakım yolu kullanılabilir.', 3.4);
         }
-        if (this.campaign.breachCleared) return;
-        this.campaign.breachCleared = true;
-        this.breachDoor.setLocked(false);
-        this.events.onCampaignNotice?.('Bakım bypass’ı etkin! Tahliye holü kapısı açıldı.', 3.2);
-        this.events.onCampaignChanged?.();
       },
     });
 
-    // Borular ve zemin yön çizgileri
-    this.pipe(-14.6, 2.8, -41.0, -14.6, 2.8, 1.0, 0.08, this.mats.pipe);
-    this.pipe(-14.6, 2.5, -41.0, -14.6, 2.5, 1.0, 0.06, this.mats.steelYellow);
-    this.decor(-10.0, 0.006, -21.0, 0.12, 0.01, 40.0, this.mats.lineYellow, false);
-    this.sign(-10.0, 2.75, -41.8, 0, 'TAHLİYE ALANI ↑', 'DIŞ ÇIKIŞ RAMPASI', '#0d1a14', '#66ffaa', 2.2, 0.48);
-    this.sign(-7.5, 2.65, -1.5, -Math.PI / 2, 'GÜVENLİK NOKTASI', 'KESTİRME DÖNÜŞÜ', '#18140b', '#ffbb44', 1.8, 0.42);
+    // Görsel 15: Batı duvar borularının iki ucu flanşla kuzey (-41.88) ve güney (1.88) duvarlarına bağlı
+    this.pipe(-14.82, 3.36, -41.88, -14.82, 3.36, 1.88, 0.065, this.mats.pipe);
+    this.pipe(-14.82, 3.20, -41.88, -14.82, 3.20, 1.88, 0.050, this.mats.steelYellow);
+    for (const fz of [-41.86, 1.86]) {
+      this.decor(-14.82, 3.36, fz, 0.18, 0.18, 0.06, this.mats.steelDark, false);
+      this.decor(-14.82, 3.20, fz, 0.16, 0.16, 0.06, this.mats.steelDark, false);
+    }
+    for (const cz of [-36.0, -31.0, -24.0, -18.0, -10.0, -2.0]) {
+      this.decor(-14.85, 3.28, cz, 0.14, 0.30, 0.06, this.mats.steelDark, false);
+    }
+    // Eski X=-10.0 çizgisi kaldırıldı (sarı hat artık gerçek orta eksen X=-10.5'te kesintisiz!)
+    this.sign(-10.5, 2.94, -41.82, 0, 'TAHLİYE ALANI ↑', 'DIŞ ÇIKIŞ RAMPASI', '#0d1a14', '#66ffaa', 2.2, 0.44);
 
-    // Keşif 3: Taktik Tüfek (İç Gözlem Alanı — Depo camının arkasına içeriden ulaşım!)
-    this.addPickup('weapon_rifle', '[E] Taktik Tüfek Al', -10.5, 0.45, -14.0, 0x66ff99, 0x1a3022, () => {
+    // Görsel 11: Tavandan 2 kısa metal çubukla asılı, iki yüzü düz okunaklı kestirme tabelası
+    const scTexA = signTexture('GÜVENLİK NOKTASI', 'KESTİRME DÖNÜŞÜ →', { bg: '#18140b', fg: '#ffbb44', border: '#ffbb44' });
+    const scTexB = signTexture('GÜVENLİK NOKTASI', '← KESTİRME DÖNÜŞÜ', { bg: '#18140b', fg: '#ffbb44', border: '#ffbb44' });
+    this.ownedTexs.push(scTexA, scTexB);
+    this.hangingDoubleSign(-7.5, 2.86, -1.5, -Math.PI / 2, H, scTexA, scTexB, '#ffbb44', 1.82, 0.42);
+
+    // Keşif 3: Taktik Tüfek (gerçek 3B dünya modeli — sarı çizgi yanında zeminde yan yatmış)
+    this.addPickup('weapon_rifle', '[E] Taktik Tüfek Al', -10.5, 0.14, -14.0, 0x66ff99, 0x1a3022, () => {
       this.events.onWeaponPickup?.('rifle');
     });
     this.addPickup('mnt_ammo', '[E] Mühimmat Paketi', -12.6, 0.2, -16.5, 0x88cc44, 0x263820, () => {
@@ -1891,30 +2758,50 @@ export class Level {
       this.events.onMedkitPickup(35),
     );
 
-    // Başlangıç noktasına dönen tek yönlü kestirme kilidi (içeriden açılır)
-    this.solid(-5.7, 0.6, -2.6, 0.4, 1.2, 0.4, this.mats.steelDark, 'prop');
+    // Görsel 11: Kapı solunda duvara sabit, canlı ekranlı, kart okuyuculu ve ışıklı erişim paneli
+    this.solid(-5.18, 1.18, -2.75, 0.18, 0.56, 0.36, this.mats.steelDark, 'prop');
+    const spLocked = signTexture('KİLİTLİ', '[E] KİLİT AÇ', { bg: '#260b0a', fg: '#ff5c4a', border: '#ff5c4a' }, 256, 128);
+    const spOpen = signTexture('AÇIK', 'KESTİRME AKTİF', { bg: '#0a2415', fg: '#4dff94', border: '#4dff94' }, 256, 128);
+    this.ownedTexs.push(spLocked, spOpen);
+    this.shortcutPanelTexs = { locked: spLocked, unlocked: spOpen };
+    this.shortcutPanelMat = new THREE.MeshStandardMaterial({
+      map: spLocked, emissive: 0xff4b3a, emissiveMap: spLocked, emissiveIntensity: 0.48, roughness: 0.5,
+    });
+    this.shortcutLampMat = new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xff3322, emissiveIntensity: 1.5 });
+    this.ownedMats.push(this.shortcutPanelMat, this.shortcutLampMat);
+    const spFace = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.14), this.shortcutPanelMat);
+    spFace.position.set(-5.28, 1.32, -2.75);
+    spFace.rotation.y = -Math.PI / 2;
+    const spBtn = this.decor(-5.28, 1.06, -2.75, 0.04, 0.07, 0.12, this.mats.steelYellow, false, 0.5, true);
+    this.decor(-5.28, 1.14, -2.87, 0.035, 0.11, 0.07, this.mats.gunBlack, false); // kart okuyucu yuvası
+    const spLamp = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), this.shortcutLampMat);
+    spLamp.position.set(-5.28, 1.44, -2.63);
+    westGrp.add(spFace, spLamp);
     this.interactables.push({
       id: 'unlock_shortcut',
       label: '[E] Güvenlik Kestirmesinin Kilidini Aç',
-      pos: new THREE.Vector3(-5.7, 1.0, -2.0),
-      radius: 2.4,
+      pos: new THREE.Vector3(-5.30, 1.18, -2.75),
+      radius: 2.3,
       used: false,
       enabled: true,
+      mesh: spBtn,
       onUse: () => {
         if (this.shortcutOpened) return;
         this.shortcutOpened = true;
         this.campaign.shortcutOpened = true;
         this.shortcutDoor.setLocked(false);
+        this.syncShortcutPanel();
         this.events.onShortcutOpened?.();
         this.events.onCampaignChanged?.();
       },
     });
 
-    // Bakım katı amber/soğuk lambalar
-    this.lamp(-10.0, H - 0.06, -34.0, 0xffaa44, 4.6, 12, false, false);
-    this.lamp(-10.0, H - 0.06, -22.0, 0xd8eef8, 4.4, 12, false, false);
-    this.lamp(-10.0, H - 0.06, -12.0, 0xffaa44, 4.6, 12, true, false);
-    this.lamp(-9.0, H - 0.06, -2.0, 0xffaa44, 4.4, 11, false, false);
+    // Görsel 3 & 4: Tavan lambaları koridor orta ekseni X=-10.5 boyunca eşit aralıklarla dizildi
+    for (const lz of [-39.0, -32.0, -25.0, -18.0, -11.0, -4.0]) {
+      const col = lz === -25.0 ? 0xd8eef8 : 0xffaa44;
+      const flick = lz === -11.0;
+      this.lamp(midX, H - 0.06, lz, col, lz === -25.0 ? 4.4 : 4.2, 12, flick, false);
+    }
   }
 
   // ---------- 6B. Bölüm 6: Veri Merkezi (Sunucu Odası & Kontrol Kabini) ----------
@@ -1929,71 +2816,90 @@ export class Level {
     this.solid(-19.25, H / 2, -34.0, 8.8, H, T, this.mats.concreteBlock);
     this.solid(-19.25, H / 2, -22.0, 8.8, H, T, this.mats.concreteBlock);
 
-    // Sunucu kabinleri (2 sıra, yanıp sönen LED şeritleri)
+    // Sunucu kabinleri (2 sıra, yumuşatılmış LED şeritleri)
     for (const sx of [-18.0, -21.2]) {
       for (const sz of [-24.5, -31.5]) {
         this.solid(sx, 1.25, sz, 1.0, 2.5, 1.5, this.mats.steelDark, 'prop');
         const led = new THREE.Mesh(
           new THREE.BoxGeometry(0.06, 1.6, 0.12),
-          new THREE.MeshStandardMaterial({ color: 0x0a2228, emissive: 0x38e8ff, emissiveIntensity: 1.8 }),
+          new THREE.MeshStandardMaterial({ color: 0x0a2228, emissive: 0x38e8ff, emissiveIntensity: 0.55 }),
         );
         led.position.set(sx + 0.52, 1.35, sz);
         this.scene.add(led);
       }
     }
 
-    // Dinamik Personel Vardiya Panosu (Her oynayışta çözülebilir hedef kaydı gösterir!)
+    // Görsel 14: Batı duvarında 3 bilgisayarlı çalışma istasyonu (ortada ana terminal, yanlarda yardımcı ekranlar)
     const target = getTargetPersonnel(this.campaign);
-    this.sign(
-      -23.32,
-      2.05,
-      -26.2,
-      Math.PI / 2,
-      `HATALI YETKİ: ${target.badgeId}`,
-      `VARDİYA: ${target.shift} · ${target.name}`,
-      '#08161e',
-      '#68f0ff',
-      2.2,
-      0.56,
-    );
-    this.sign(
-      -19.25,
-      2.85,
-      -33.82,
-      0,
-      'SEKTÖR-7 VERİ MERKEZİ',
-      'TAHLİYE YETKİ DOĞRULAMA TERMİNALİ',
-      '#08141a',
-      '#66e8ff',
-      2.6,
-      0.48,
-    );
+    const dcGrp = this.zoneGroups.get(this.buildZone) ?? this.scene;
+    this.solid(-22.78, 0.45, -28.6, 0.88, 0.90, 3.20, this.mats.steelDark, 'prop'); // çalışma tezgâhı
+    this.decor(-22.78, 0.92, -28.6, 0.92, 0.05, 3.28, this.mats.steel, false);
+    // Kasa ve kablo kanalı
+    this.decor(-22.96, 0.34, -27.32, 0.24, 0.56, 0.44, this.mats.gunBlack, false);
+    this.pipe(-23.22, 0.92, -28.6, -23.22, 0.12, -28.6, 0.03, this.mats.cable);
+    this.pipe(-23.22, 0.92, -27.5, -23.22, 0.92, -29.7, 0.025, this.mats.cable);
 
-    // Kontrol Kabini Ana Terminali (Tam ekran güvenli terminal açar)
-    this.solid(-22.2, 0.52, -28.6, 1.1, 1.04, 1.6, this.mats.steelDark, 'prop');
+    // Ana terminal (ortada belirgin, büyük yazı)
+    this.decor(-22.94, 1.04, -28.6, 0.12, 0.20, 0.16, this.mats.gunBlack, false);
+    this.decor(-22.88, 1.36, -28.6, 0.08, 0.54, 0.98, this.mats.steel, false);
+    this.decor(-22.58, 0.955, -28.6, 0.18, 0.03, 0.46, this.mats.gunBlack, false);
     const dcScr = new ScreenCanvas(512, 256);
     this.ownedTexs.push(dcScr.texture);
     dcScr.draw(
-      ['VERİ MERKEZİ ANA TERMİNAL', 'PERSONEL YETKİ EŞLEŞTİRME', '[E] TERMİNALİ AÇ'],
+      ['PERSONEL YETKİ DOĞRULAMA', '[E] TERMİNALİ AÇ'],
       '#68e8ff',
       '#06121a',
-      'SEKTÖR-7 SUNUCU',
+      'SEKTÖR-7 ANA TERMİNAL',
+      true,
     );
-    const dcPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 0.40), new THREE.MeshBasicMaterial({ map: dcScr.texture }));
-    dcPlane.position.set(-21.62, 1.28, -28.6);
+    const dcPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.90, 0.46), new THREE.MeshBasicMaterial({ map: dcScr.texture }));
+    dcPlane.position.set(-22.835, 1.36, -28.6);
     dcPlane.rotation.y = Math.PI / 2;
-    this.scene.add(dcPlane);
+    dcGrp.add(dcPlane);
+
+    // 2 yardımcı ekran (ağ durumu & sunucu günlüğü — çözümü vermez, tek sefer çizilir)
+    const mkAux = (az: number, title: string, lines: string[], col: string) => {
+      this.decor(-22.98, 1.04, az, 0.10, 0.18, 0.14, this.mats.gunBlack, false);
+      this.decor(-22.92, 1.30, az, 0.07, 0.42, 0.72, this.mats.steelDark, false);
+      this.decor(-22.62, 0.955, az, 0.16, 0.03, 0.36, this.mats.gunBlack, false);
+      const s = new ScreenCanvas(512, 256);
+      this.ownedTexs.push(s.texture);
+      s.draw(lines, col, '#051014', title, true);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.34), new THREE.MeshBasicMaterial({ map: s.texture }));
+      m.position.set(-22.88, 1.30, az);
+      m.rotation.y = Math.PI / 2;
+      dcGrp.add(m);
+    };
+    mkAux(-27.55, 'AĞ DURUMU', ['DIŞ BAĞLANTI: AKTİF', 'İÇ RÖLE: KARANTİNA'], '#7ad8ff');
+    mkAux(-29.65, 'ERİŞİM GEÇMİŞİ', ['KAPI 04: LOG OK', 'YEDEK GÜÇ: ÇEVRİMİÇİ'], '#90ffc8');
+
+    // "HATALI YETKİ" levhası ana monitörün tam üst merkezinde hizalı (tekrarlayan "VARDİYA:" öneki temizlenir)
+    const shiftClean = target.shift.replace(/^VARDİYA[-:\s]*/i, '').trim();
+    this.sign(
+      -23.34,
+      2.22,
+      -28.6,
+      Math.PI / 2,
+      `HATALI YETKİ: ${target.badgeId}`,
+      `VARDİYA: ${shiftClean} · ${target.name}`,
+      '#08161e',
+      '#68f0ff',
+      2.28,
+      0.56,
+    );
+
     this.interactables.push({
       id: 'datacenter_terminal',
       label: '[E] Veri Merkezi Terminalini Aç',
-      pos: new THREE.Vector3(-21.5, 1.0, -28.6),
+      pos: new THREE.Vector3(-22.65, 1.24, -28.6),
       radius: 2.5,
       used: false,
       enabled: true,
+      mesh: dcPlane,
       onUse: () => {
         if (!this.campaign.logsFound.includes('datacenter_audit')) this.campaign.logsFound.push('datacenter_audit');
         const it = this.interactables.find((i) => i.id === 'datacenter_terminal');
-        if (it) it.used = false; // Tekrar incelenebilir
+        if (it) it.used = false;
         this.events.onOpenDataCenterTerminal?.();
       },
     });
@@ -2008,6 +2914,15 @@ export class Level {
 
     this.lamp(-19.2, H - 0.06, -28.0, 0x7ae4ff, 5.2, 13, false, false);
     this.lamp(-22.0, H - 0.06, -28.0, 0xffaa44, 3.6, 10, false, false);
+    this.lamp(-22.2, 2.45, -28.6, 0xd8f0ff, 2.6, 6.2, false, false, true);
+  }
+
+  private syncVentGauge(): void {
+    if (!this.ventNeedle) return;
+    const p = computeVentPressure(this.campaign);
+    const t = Math.max(0, Math.min(1, p / 100));
+    // Sol -120° -> Sağ +120° (60 kPa sağ üst güvenli bölgede)
+    this.ventNeedle.rotation.x = 2.0 - t * 4.0;
   }
 
   private renderVentScreen(): void {
@@ -2016,26 +2931,189 @@ export class Level {
     const ok = isPressureSafe(this.campaign);
     this.ventScreen.draw(
       [
-        `BASINÇ: ${p} kPa (HEDEF: 60 kPa)`,
-        `VANA A: ${this.campaign.valveA} (+${this.campaign.valveA * 20}) · VANA B: ${this.campaign.valveB} (-${this.campaign.valveB * 10})`,
-        ok ? 'DURUM: GÜVENLİ — ASANSÖR AÇILABİLİR' : 'DURUM: DENGESİZ — VANALARI AYARLA',
+        `MEVCUT: ${p} kPa  ·  HEDEF: 60 kPa`,
+        `VANA A: ${this.campaign.valveA} (+20)  ·  VANA B: ${this.campaign.valveB} (-10)`,
+        ok ? 'BASINÇ TAMAM → ÇIKIŞ TERMİNALİ' : 'DURUM: DENGESİZ — VANALARI ÇEVİR',
       ],
       ok ? '#5aff9a' : '#ffbb44',
       ok ? '#03180c' : '#180f04',
       'HAVALANDIRMA KONTROL',
+      true,
     );
+    this.syncVentGauge();
+  }
+
+  private renderElevScreen(): void {
+    if (!this.elevScreen) return;
+    if (this.elevatorCalled) {
+      this.elevScreen.draw(['BATI KAPISI: AÇIK', 'ÇIĞLIKÇI TESPİT EDİLDİ!'], '#ff5544', '#180505', 'TAHLİYE ÇAĞRILDI', true);
+    } else if (this.campaign.pressureStabilized) {
+      this.elevScreen.draw(['BASINÇ: 60 kPa (HAZIR)', '[E] TAHLİYE ÇIKIŞINI AÇ'], '#5aff9a', '#03180c', 'ÇIKIŞ TERMİNALİ', true);
+    } else {
+      this.elevScreen.draw(['KİLİTLİ — 60 kPa GEREKLİ', 'ÖNCE BATI VANALARINI AYARLA'], '#ffbb44', '#160d04', 'ÇIKIŞ TERMİNALİ', true);
+    }
+  }
+
+  private syncLabExitIndicator(): void {
+    if (!this.labExitStatusMat || !this.labExitStatusTexs) return;
+    const open = !this.labExitDoor.locked;
+    const tex = open ? this.labExitStatusTexs.unlocked : this.labExitStatusTexs.locked;
+    if (this.labExitStatusMat.map !== tex) {
+      this.labExitStatusMat.map = this.labExitStatusMat.emissiveMap = tex;
+      this.labExitStatusMat.emissive.setHex(open ? 0x35ff88 : 0xff3b2a);
+    }
+  }
+
+  private syncWestWarnSign(): void {
+    if (!this.westWarnMat || !this.westWarnTexs) return;
+    const tex = this.campaign.waterDrained
+      ? this.westWarnTexs.drained
+      : this.campaign.westPowerCut
+        ? this.westWarnTexs.cut
+        : this.westWarnTexs.danger;
+    if (this.westWarnMat.map !== tex) {
+      this.westWarnMat.map = this.westWarnMat.emissiveMap = tex;
+      this.westWarnMat.emissive.setHex(isWestHazardCleared(this.campaign) ? 0x5aff9a : 0xffcc33);
+    }
+  }
+
+  private syncShortcutPanel(): void {
+    if (!this.shortcutPanelMat || !this.shortcutPanelTexs) return;
+    const open = this.shortcutOpened;
+    const tex = open ? this.shortcutPanelTexs.unlocked : this.shortcutPanelTexs.locked;
+    if (this.shortcutPanelMat.map !== tex) {
+      this.shortcutPanelMat.map = this.shortcutPanelMat.emissiveMap = tex;
+      this.shortcutPanelMat.emissive.setHex(open ? 0x35ff88 : 0xff4b3a);
+    }
+    if (this.shortcutLampMat) this.shortcutLampMat.emissive.setHex(open ? 0x28ff78 : 0xff3322);
+  }
+
+  private syncFuseSlotLabel(): void {
+    const it = this.interactables.find((i) => i.id === 'install_fuse');
+    if (!it) return;
+    if (this.campaign.fuseInstalled) {
+      it.used = true;
+      it.enabled = false;
+      it.label = 'Sigorta Takıldı (Devre-2 Aktif)';
+    } else if (this.campaign.fusePicked) {
+      it.used = false;
+      it.enabled = true;
+      it.label = '[E] Sigortayı tak';
+    } else {
+      it.used = false;
+      it.enabled = true;
+      it.label = '[E] Sigorta yuvasını incele';
+    }
+  }
+
+  private syncPumpSign(state: 'ready' | 'draining' | 'done'): void {
+    if (!this.westPumpSignMat || !this.westPumpSignTexs) return;
+    const tex = this.westPumpSignTexs[state];
+    if (this.westPumpSignMat.map !== tex) {
+      this.westPumpSignMat.map = this.westPumpSignMat.emissiveMap = tex;
+      this.westPumpSignMat.emissive.setHex(state === 'draining' ? 0xffcc44 : 0x5aff9a);
+    }
+  }
+
+  private syncBreakerSign(): void {
+    if (!this.westBreakerSignMat || !this.westBreakerSignTexs) return;
+    const cut = this.campaign.westPowerCut;
+    const tex = cut ? this.westBreakerSignTexs.cut : this.westBreakerSignTexs.armed;
+    if (this.westBreakerSignMat.map !== tex) {
+      this.westBreakerSignMat.map = this.westBreakerSignMat.emissiveMap = tex;
+      this.westBreakerSignMat.emissive.setHex(cut ? 0x5aff9a : 0xffcc44);
+    }
+  }
+
+  private syncBreachPanels(): void {
+    const missing = getMissingMandatoryMissions(this.campaign);
+    const doneCount = Math.max(0, 7 - missing.length);
+    const quietReady = canOpenQuietExit(this.campaign);
+    if (this.breachStatusScreen) {
+      const lines =
+        missing.length > 0
+          ? [
+              `GÖREV: ${doneCount}/7  ·  SESSİZ ROTA: KİLİTLİ`,
+              `EKSİK: ${missing[0].label.toUpperCase()}`,
+              `KONUM: ${missing[0].location.toUpperCase()}`,
+            ]
+          : [
+              'GÖREV: 7/7  ·  TÜMÜ TAMAM',
+              'SESSİZ ROTA: HAZIR',
+              'HIZLI ROTA: ALARMLI ÇIKIŞ',
+            ];
+      this.breachStatusScreen.draw(
+        lines,
+        quietReady ? '#5aff9a' : '#ffcf48',
+        quietReady ? '#04180d' : '#1a1204',
+        'TAHLİYE SİSTEM DURUMU',
+        true,
+      );
+    }
+    if (this.breachManualScreen) {
+      const isOpen = this.campaign.breachCleared;
+      const lines = isOpen
+        ? ['KAPI: AÇIK', 'TAHLİYE HOLÜNE İLERLE']
+        : this.campaign.dataChoice !== null
+          ? ['KAPI: SIKIŞMIŞ', '[E] KOLU ÇEK VE ELLE AÇ']
+          : ['KAPI: KİLİTLİ', 'VERİ MERKEZİ KARARI GEREKLİ'];
+      this.breachManualScreen.draw(
+        lines,
+        isOpen ? '#5aff9a' : this.campaign.dataChoice !== null ? '#ffbb44' : '#ff5a4a',
+        isOpen ? '#04180d' : '#1a0c08',
+        'TAHLİYE KAPISI · MANUEL',
+        true,
+      );
+    }
+    if (this.breachPanelLampMat) {
+      this.breachPanelLampMat.emissive.setHex(this.campaign.breachCleared ? 0x28ff78 : 0xff3322);
+    }
+  }
+
+  private syncQuietPanel(): void {
+    const missing = getMissingMandatoryMissions(this.campaign);
+    const ready = canOpenQuietExit(this.campaign);
+    if (this.quietPanelScreen) {
+      const lines = this.quietDoorOpened
+        ? ['KAPI: AÇIK', 'ALARMSIZ BAKIM ROTASI']
+        : ready
+          ? ['DURUM: HAZIR (7/7)', '[E] SESSİZ ÇIKIŞI AÇ']
+          : [`KİLİTLİ · ${missing.length} GÖREV EKSİK`, missing[0]?.label.toUpperCase() ?? ''];
+      this.quietPanelScreen.draw(
+        lines,
+        this.quietDoorOpened || ready ? '#5aff9a' : '#ff6644',
+        this.quietDoorOpened || ready ? '#04180d' : '#1c0a06',
+        'SESSİZ BAKIM KAPISI',
+        true,
+      );
+    }
+    if (this.quietPanelLampMat) {
+      this.quietPanelLampMat.emissive.setHex(this.quietDoorOpened || ready ? 0x28ff78 : 0xff3322);
+    }
   }
 
   private updateVentPuzzle(): void {
     const ok = isPressureSafe(this.campaign);
     this.campaign.pressureStabilized = ok;
     this.renderVentScreen();
+    this.renderElevScreen();
+    this.syncBreachPanels();
+    this.syncQuietPanel();
     if (ok) {
-      this.events.onCampaignNotice?.('Havalandırma basıncı 60 kPa! Artık tahliye asansörünü çağırabilirsin.', 3.4);
+      this.events.onCampaignNotice?.('Havalandırma basıncı 60 kPa! Artık Çıkış Terminalinden batı kapısını açabilirsin.', 3.6);
     } else {
       this.events.onCampaignNotice?.(`Basınç: ${computeVentPressure(this.campaign)} kPa (Hedef: 60 kPa)`, 1.8);
     }
     this.events.onCampaignChanged?.();
+  }
+
+  private wakeWestReinforcementsOnce(): void {
+    if (this.campaign.westReinforcementsWoken) return;
+    this.campaign.westReinforcementsWoken = true;
+    for (const idx of this.westReinforceIndices) {
+      const inf = this.infected[idx];
+      if (inf && inf.alive) inf.wake(0.6);
+    }
   }
 
   /** Veri merkezi kararını uygular ve Bölüm 7 Karantina İhlalini başlatır. */
@@ -2044,8 +3122,10 @@ export class Level {
     this.campaign.dataCenterUnlocked = true;
     this.campaign.dataChoice = choice;
     this.campaign.breachActive = true;
-    // Bölüm 7: Tahliye geçiş kapısı sıkışır (elle açma veya bakım bypass'ı gerekir)
+    // Bölüm 7: Tahliye geçiş kapısı sıkışır (elle açma gerekir)
     this.breachDoor.setLocked(true);
+    this.syncBreachPanels();
+    this.syncQuietPanel();
     // İhlal düşmanları uzak koridorlardan uyanır (oyuncunun baktığı yerde aniden doğmaz!)
     for (const idx of this.breachEnemyIndices) {
       this.infected[idx]?.wake(choice === 'broadcast' ? 0.4 : 1.8);
@@ -2081,8 +3161,8 @@ export class Level {
     // Zemin (X: -16..8, Z: -56..-42): saçak altı kuru beton, yağmur alan dış rampa ıslak beton
     this.decor(-4.0, -0.05, -45.15, 24.4, 0.1, 6.1, this.mats.floor, false, 0.25);
     this.decor(-4.0, -0.05, -52.1, 24.4, 0.1, 7.8, this.mats.wetFloor, false, 0.22);
-    // Bekleme holü tavanı kapalı (Z: -48..-42), dış rampa yarı açık gökyüzü (Z: -56..-48)
-    this.decor(-4.0, H + 0.05, -45.0, 24.4, 0.1, 6.2, this.mats.concrete, false, 0.25);
+    // Bekleme holü tavanı kapalı (Z: -48..-42) — cast=true ile dış güneş ışığı içeri keskin çizgi çizmez
+    this.decor(-4.0, H + 0.05, -45.0, 24.4, 0.1, 6.2, this.mats.concrete, true, 0.25);
     // Dış gökyüzü paneli (bulutlu gün ışığı atmosferi)
     const skyPanel = new THREE.Mesh(
       new THREE.PlaneGeometry(24.0, 8.2),
@@ -2118,14 +3198,27 @@ export class Level {
     const quietCol = this.world.add([-13.8, 0, -48.08], [-12.2, 2.4, -47.92], 'door');
     const quietDoor = new Door({ cx: -13.0, cz: -48.0, width: 1.6, height: 2.4, normal: 'z', auto: true, locked: true }, quietCol, this.mats.steel, this.mats.steelDark, this.mats.hazard);
     quietDoor.onMove = (open) => this.events.onDoorMove(new THREE.Vector3(-13.0, 1.2, -48.0), open);
+    // Görsel 15: Biyotehlike işareti doğrudan kapı kanadına bağlı — kapı açılırken birlikte yukarı çıkar
+    const qBioGeo = new THREE.PlaneGeometry(1.15, 1.15);
+    this.ownedGeos.push(qBioGeo);
+    const qBio = new THREE.Mesh(qBioGeo, this.getDecalMat('biohazard_stencil'));
+    qBio.position.set(0, 0.08, 0.056);
+    quietDoor.panel.add(qBio);
     this.scene.add(quietDoor.group);
     this.doors.push(quietDoor);
     (this as { quietBypassDoor: Door }).quietBypassDoor = quietDoor;
 
-    // Sessiz yol yan ayırıcı (X = -10.5, Z = -52.8..-48.0: sessiz bakım koridorunu yükleme rampasından ayırır)
-    this.solid(-10.5, 2.0, -50.4, T, 4.0, 4.8, this.mats.steel);
+    // Görsel 14: Eski dev siyah duvar yerine zemine oturan 1.56 m K-07 kargo konteyneri siperi
+    const evacGrp = this.zoneGroups.get(this.buildZone) ?? this.scene;
+    this.solid(-10.5, 0.78, -50.4, 1.30, 1.56, 2.80, this.mats.crateOlive, 'prop');
+    this.decor(-10.5, 1.56, -50.4, 1.34, 0.05, 2.84, this.mats.steelDark, false);
+    for (const sz of [-51.78, -49.02]) {
+      this.decor(-10.5, 0.78, sz, 1.34, 1.54, 0.06, this.mats.steelDark, false);
+    }
+    this.sign(-9.84, 1.02, -50.4, Math.PI / 2, 'K-07', 'KARGO KONTEYNERİ', '#1d2416', '#f2cf58', 0.96, 0.34);
+    this.sign(-11.16, 1.02, -50.4, -Math.PI / 2, 'K-07', 'KARGO KONTEYNERİ', '#1d2416', '#f2cf58', 0.96, 0.34);
 
-    // Seçim tabelaları ve yön çizgileri
+    // Seçim tabelaları, kat planı panosu ve yön çizgileri
     this.sign(0, 3.45, -47.82, 0, 'HIZLI ÇIKIŞ — YÜKLEME KAPISI', 'UYARI: YÜKSEK GÜRÜLTÜ & ALARM', '#200c08', '#ff6a44', 2.9, 0.56);
     this.sign(-13.0, 3.05, -47.82, 0, 'SESSİZ BAKIM YOLU', 'UZUN ROTA · ALARMSIZ ÇIKIŞ', '#0c1c1e', '#68e8ff', 2.4, 0.52);
     this.sign(-4.0, 3.2, -55.8, 0, 'TAHLİYE NOKTASI — SEKTÖR-7', 'YAĞMURLU DIŞ RAMPA', '#0c1e14', '#66ffaa', 3.4, 0.64);
@@ -2133,15 +3226,86 @@ export class Level {
     this.decor(-13.0, 0.006, -45.5, 0.12, 0.01, 5.2, this.mats.lineWhite, false);
     this.decor(-6.5, 0.006, -44.2, 13.2, 0.01, 0.12, this.mats.lineWhite, false);
 
-    // Etkileşim A: Gürültülü Yükleme Kapısı Şalteri
-    this.solid(2.2, 0.6, -47.4, 0.5, 1.2, 0.4, this.mats.steelDark, 'prop');
+    // Görsel 12: İki kapı arasındaki geniş boş duvarda tek sefer çizilen Tahliye Kat Planı Panosu
+    const fpCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    if (fpCanvas) {
+      fpCanvas.width = 768;
+      fpCanvas.height = 384;
+      const fctx = fpCanvas.getContext('2d')!;
+      fctx.fillStyle = '#0c1419';
+      fctx.fillRect(0, 0, 768, 384);
+      fctx.strokeStyle = '#58c8e8';
+      fctx.lineWidth = 6;
+      fctx.strokeRect(10, 10, 748, 364);
+      fctx.fillStyle = '#d4f2ff';
+      fctx.font = 'bold 30px "Segoe UI", Arial, sans-serif';
+      fctx.textAlign = 'center';
+      fctx.fillText('TAHLİYE ROTA PLANI — BEKLEME HOLÜ', 384, 54);
+      // Basit şema
+      fctx.strokeStyle = '#3a5360';
+      fctx.lineWidth = 4;
+      fctx.strokeRect(90, 96, 588, 224);
+      // Sol sessiz rota
+      fctx.strokeStyle = '#58e8ff';
+      fctx.lineWidth = 10;
+      fctx.beginPath(); fctx.moveTo(384, 280); fctx.lineTo(170, 280); fctx.lineTo(170, 140); fctx.stroke();
+      fctx.fillStyle = '#58e8ff';
+      fctx.font = 'bold 20px "Segoe UI", Arial, sans-serif';
+      fctx.fillText('← SESSİZ BAKIM YOLU', 210, 126);
+      fctx.fillStyle = '#9fe9f8';
+      fctx.font = '16px "Segoe UI", Arial, sans-serif';
+      fctx.fillText('ALARMSIZ · 7/7 GÖREV', 210, 152);
+      // Sağ gürültülü rota
+      fctx.strokeStyle = '#ff6a44';
+      fctx.lineWidth = 10;
+      fctx.beginPath(); fctx.moveTo(384, 280); fctx.lineTo(598, 280); fctx.lineTo(598, 140); fctx.stroke();
+      fctx.fillStyle = '#ff6a44';
+      fctx.font = 'bold 20px "Segoe UI", Arial, sans-serif';
+      fctx.fillText('HIZLI YÜKLEME KAPISI →', 558, 126);
+      fctx.fillStyle = '#ffaf99';
+      fctx.font = '16px "Segoe UI", Arial, sans-serif';
+      fctx.fillText('UYARI: ALARM ÇALAR', 558, 152);
+      // Buradasınız noktası
+      fctx.fillStyle = '#ffdf4a';
+      fctx.beginPath(); fctx.arc(384, 280, 14, 0, Math.PI * 2); fctx.fill();
+      fctx.fillStyle = '#ffdf4a';
+      fctx.font = 'bold 18px "Segoe UI", Arial, sans-serif';
+      fctx.fillText('BURADASINIZ', 384, 310);
+      fctx.fillStyle = '#8aa3b0';
+      fctx.font = '15px "Segoe UI", Arial, sans-serif';
+      fctx.fillText('DIŞ RAMPA: TELSİZLE KONUM BİLDİR → KURTARMA ARACINA BİN', 384, 352);
+      const fpTex = new THREE.CanvasTexture(fpCanvas);
+      fpTex.colorSpace = THREE.SRGBColorSpace;
+      this.ownedTexs.push(fpTex);
+      const fpGeo = new THREE.PlaneGeometry(3.2, 1.6);
+      const fpMat = new THREE.MeshStandardMaterial({ map: fpTex, emissive: 0x3b7688, emissiveMap: fpTex, emissiveIntensity: 0.32, roughness: 0.52 });
+      this.ownedGeos.push(fpGeo);
+      this.ownedMats.push(fpMat);
+      this.decor(-6.5, 1.90, -47.85, 3.32, 1.72, 0.05, this.mats.steelDark, false);
+      const fpBoard = new THREE.Mesh(fpGeo, fpMat);
+      fpBoard.position.set(-6.5, 1.90, -47.81);
+      evacGrp.add(fpBoard);
+    }
+
+    // Görsel 12: Etkileşim A — Aydınlık, kolu ve kırmızı alarm lambası belirgin Hızlı Yükleme Kapısı paneli
+    this.solid(2.2, 0.72, -47.62, 0.74, 1.44, 0.34, this.cleanCabMat, 'prop');
+    this.decor(2.2, 1.20, -47.44, 0.66, 0.36, 0.02, this.mats.gunBlack, false);
+    this.sign(2.2, 1.20, -47.42, 0, 'HIZLI YÜKLEME KAPISI', 'AÇILINCA ALARM ÇALAR', '#240b08', '#ff6a44', 0.62, 0.30);
+    const ldLever = this.decor(2.2, 0.86, -47.40, 0.14, 0.24, 0.06, this.mats.steelYellow, false, 0.5, true);
+    const ldLamp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.044, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xff3322, emissiveIntensity: 1.6 }),
+    );
+    ldLamp.position.set(2.48, 1.38, -47.41);
+    evacGrp.add(ldLamp);
     this.interactables.push({
       id: 'open_loading_door',
       label: '[E] Yükleme Kapısını Hızla Aç (Gürültülü)',
-      pos: new THREE.Vector3(2.2, 1.0, -47.2),
+      pos: new THREE.Vector3(2.2, 1.05, -47.25),
       radius: 2.5,
       used: false,
       enabled: true,
+      mesh: ldLever,
       onUse: () => {
         if (this.loadingDoorOpened) return;
         this.loadingDoorOpened = true;
@@ -2149,23 +3313,51 @@ export class Level {
         this.evacRoute = 'loud';
         this.campaign.evacRoute = 'loud';
         this.loadingBayDoor.setLocked(false);
+        this.syncQuietPanel();
         for (const idx of this.evacGuardIndices) this.infected[idx]?.wake(0.1);
         this.events.onEvacDoorOpened?.('loud');
         this.events.onCampaignChanged?.();
       },
     });
 
-    // Etkileşim B: Sessiz Bakım Kapısı Manuel Valfi
-    this.solid(-11.4, 0.6, -47.4, 0.5, 1.2, 0.4, this.mats.steelDark, 'prop');
+    // Görsel 12: Etkileşim B — Canlı ekranlı, kart okuyuculu, kırmızı→yeşil lambalı Sessiz Bakım Kapısı paneli
+    this.solid(-11.4, 0.72, -47.62, 0.82, 1.44, 0.34, this.cleanCabMat, 'prop');
+    this.quietPanelScreen = new ScreenCanvas(512, 256);
+    this.ownedTexs.push(this.quietPanelScreen.texture);
+    const qpFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.70, 0.35),
+      new THREE.MeshBasicMaterial({ map: this.quietPanelScreen.texture }),
+    );
+    qpFace.position.set(-11.4, 1.18, -47.44);
+    this.quietPanelLampMat = new THREE.MeshStandardMaterial({ color: 0x220806, emissive: 0xff3322, emissiveIntensity: 1.5 });
+    this.ownedMats.push(this.quietPanelLampMat);
+    const qpLamp = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), this.quietPanelLampMat);
+    qpLamp.position.set(-11.08, 1.38, -47.41);
+    const qpReader = this.decor(-11.4, 0.86, -47.43, 0.16, 0.12, 0.04, this.mats.gunBlack, false, 0.5, true);
+    evacGrp.add(qpFace, qpLamp);
+    this.syncQuietPanel();
     this.interactables.push({
       id: 'open_quiet_door',
       label: '[E] Bakım Geçidini Sessizce Aç',
-      pos: new THREE.Vector3(-11.4, 1.0, -47.2),
+      pos: new THREE.Vector3(-11.4, 1.05, -47.25),
       radius: 2.5,
       used: false,
       enabled: true,
+      mesh: qpReader,
       onUse: () => {
         if (this.quietDoorOpened) return;
+        if (!canOpenQuietExit(this.campaign)) {
+          const it = this.interactables.find((i) => i.id === 'open_quiet_door');
+          if (it) it.used = false;
+          const missing = getMissingMandatoryMissions(this.campaign);
+          const first = missing[0];
+          this.syncQuietPanel();
+          this.events.onCampaignNotice?.(
+            `Sessiz çıkış kilitli (${missing.length} görev eksik): ${first.label} — ${first.location}.`,
+            4.2,
+          );
+          return;
+        }
         this.quietDoorOpened = true;
         this.campaign.quietDoorOpened = true;
         if (!this.loadingDoorOpened) {
@@ -2173,8 +3365,113 @@ export class Level {
           this.campaign.evacRoute = 'quiet';
         }
         this.quietBypassDoor.setLocked(false);
+        this.syncQuietPanel();
         this.events.onEvacDoorOpened?.('quiet');
         this.events.onCampaignChanged?.();
+      },
+    });
+
+    // Zırhlı Kurtarma Aracı (dış avlu içinde X=3.2, Z=-53.2 — arka çift kapısı batıya -X yönüne bakar)
+    const vx = 3.2, vz = -53.2;
+    this.world.add([vx - 1.75, 0, vz - 1.05], [vx + 1.75, 2.0, vz + 1.05], 'prop');
+    const vHull = new THREE.Group();
+    vHull.position.set(vx, 0, vz);
+    const bodyGeo = new THREE.BoxGeometry(3.4, 1.48, 2.05);
+    const cabGeo = new THREE.BoxGeometry(1.15, 0.72, 1.92);
+    const glassGeo = new THREE.BoxGeometry(0.12, 0.50, 1.66);
+    const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.28, 16);
+    const vDoorGeo = new THREE.BoxGeometry(0.08, 1.18, 0.70);
+    const beaconGeo = new THREE.CylinderGeometry(0.12, 0.14, 0.18, 12);
+    this.ownedGeos.push(bodyGeo, cabGeo, glassGeo, wheelGeo, vDoorGeo, beaconGeo);
+
+    const chassis = new THREE.Mesh(bodyGeo, this.mats.crateOlive);
+    chassis.position.set(0.0, 1.10, 0.0);
+    chassis.castShadow = true;
+    chassis.receiveShadow = true;
+    const cab = new THREE.Mesh(cabGeo, this.mats.steelDark);
+    cab.position.set(1.18, 1.76, 0.0);
+    const wind = new THREE.Mesh(glassGeo, this.mats.glass);
+    wind.position.set(1.74, 1.78, 0.0);
+    vHull.add(chassis, cab, wind);
+
+    for (const [wx, wz] of [[-1.12, -0.96], [-1.12, 0.96], [1.12, -0.96], [1.12, 0.96]] as const) {
+      const wh = new THREE.Mesh(wheelGeo, this.mats.gunBlack);
+      wh.rotation.x = Math.PI / 2;
+      wh.position.set(wx, 0.42, wz);
+      wh.castShadow = true;
+      vHull.add(wh);
+    }
+
+    this.evacVehicleBeaconMat = new THREE.MeshStandardMaterial({ color: 0x332206, emissive: 0xffaa22, emissiveIntensity: 1.8 });
+    this.ownedMats.push(this.evacVehicleBeaconMat);
+    const beacon = new THREE.Mesh(beaconGeo, this.evacVehicleBeaconMat);
+    beacon.position.set(0.35, 2.12, 0.0);
+    vHull.add(beacon);
+
+    // Arka açılır çift kapı (batı ucu: X = -1.72 yerel -> dünya X = 1.48)
+    const dLeft = new THREE.Group();
+    dLeft.position.set(-1.72, 1.06, -0.70);
+    const dlMesh = new THREE.Mesh(vDoorGeo, this.mats.steelDark);
+    dlMesh.position.set(0, 0, 0.35);
+    dLeft.add(dlMesh);
+    const dRight = new THREE.Group();
+    dRight.position.set(-1.72, 1.06, 0.70);
+    const drMesh = new THREE.Mesh(vDoorGeo, this.mats.steelDark);
+    drMesh.position.set(0, 0, -0.35);
+    dRight.add(drMesh);
+    this.evacDoorLeftPivot = dLeft;
+    this.evacDoorRightPivot = dRight;
+    vHull.add(dLeft, dRight);
+    evacGrp.add(vHull);
+
+    // Avlu içi reflektörlü bariyerler, mühürlü sandıklar, gider ızgarası ve kısa yön şeritleri
+    this.decor(-1.8, 0.45, -54.8, 2.2, 0.9, 0.24, this.mats.hazard, true);
+    this.decor(-1.8, 0.008, -51.4, 2.8, 0.01, 0.14, this.mats.lineYellow, false);
+    this.decor(0.4, 0.008, -52.4, 0.14, 0.01, 2.0, this.mats.lineYellow, false);
+    this.decor(-6.2, 0.006, -53.2, 1.2, 0.01, 0.8, this.mats.steelDark, false); // avlu gideri
+    this.addCrate(-13.6, -54.2, 1.2, 0.9, 1.0, this.mats.steelDark);
+    this.addCrate(6.4, -50.2, 1.1, 0.85, 1.1, this.mats.crateOlive);
+
+    // Final Adım 1: Tahliye Telsizi
+    const rx = -4.2, rz = -50.8;
+    this.solid(rx, 0.52, rz, 0.56, 1.04, 0.44, this.cleanCabMat, 'prop');
+    const rBody = this.decor(rx, 1.16, rz, 0.40, 0.24, 0.24, this.mats.steelDark, false, 0.5, true);
+    this.decor(rx + 0.15, 1.48, rz - 0.06, 0.02, 0.46, 0.02, this.mats.gunBlack, false); // telsiz anteni
+    this.sign(rx, 1.62, rz - 0.22, 0, 'TAHLİYE TELSİZİ', '[E] KONUM BİLDİR', '#0b181e', '#68f0ff', 1.10, 0.28);
+    this.interactables.push({
+      id: 'evac_radio',
+      label: '[E] Tahliye Telsizinden Konum Bildir',
+      pos: new THREE.Vector3(rx, 1.16, rz),
+      radius: 2.5,
+      used: false,
+      enabled: true,
+      mesh: rBody,
+      onUse: () => {
+        if (this.campaign.evacRadioCalled) return;
+        this.campaign.evacRadioCalled = true;
+        if (this.evacVehicleBeaconMat) this.evacVehicleBeaconMat.emissive.setHex(0x28ff78);
+        this.evacDoorTarget = 1;
+        const boardIt = this.interactables.find((i) => i.id === 'evac_board');
+        if (boardIt) boardIt.enabled = true;
+        this.events.onCampaignNotice?.('Konum bildirildi! Kurtarma aracının arka kapıları açıldı — araca bin.', 4.2);
+        this.events.onCampaignChanged?.();
+      },
+    });
+
+    // Final Adım 2: Kurtarma Aracına Biniş (telsizden sonra açılır)
+    this.interactables.push({
+      id: 'evac_board',
+      label: '[E] Tahliyeyi Tamamla',
+      pos: new THREE.Vector3(0.7, 1.1, -53.2),
+      radius: 2.6,
+      used: false,
+      enabled: false,
+      onUse: () => {
+        if (!this.campaign.evacRadioCalled || this.campaign.evacBoarded || this.evacBoardingActive) return;
+        this.evacBoardingActive = true;
+        this.evacBoardingT = 0;
+        this.evacDoorTarget = 0;
+        this.events.onCampaignNotice?.('Kurtarma aracına binildi! Kapılar kapanıyor...', 3.0);
       },
     });
 
@@ -2194,8 +3491,19 @@ export class Level {
     daylight.shadow.camera.bottom = -12;
     this.evacDaylight = daylight;
     this.scene.add(daylight, daylight.target);
-    this.lamp(-4.0, H - 0.1, -52.5, 0xb8dcf0, 8.5, 22, false, false);
-    this.lamp(-6.0, H - 0.1, -44.8, 0xffaa44, 5.0, 14, false, false);
+
+    // Görsel 13: Havada asılı lamba kaldırıldı; kuzey/güney dış duvarlarına çelik kollu 2 dış projektör eklendi
+    const mkFlood = (fx: number, fz: number, dirZ: 1 | -1) => {
+      this.decor(fx, 4.45, fz + dirZ * 0.24, 0.08, 0.08, 0.48, this.mats.steelDark, false);
+      this.decor(fx, 4.38, fz + dirZ * 0.46, 0.46, 0.16, 0.22, this.mats.steel, false);
+      this.lamp(fx, 4.26, fz + dirZ * 0.50, 0xc8e4f5, 6.2, 18, false, false, true);
+    };
+    mkFlood(-4.0, -55.82, 1);
+    mkFlood(-4.0, -48.18, -1);
+    // Görsel 11: Bekleme holü iç aydınlatması koridor boyunca dengeli dağıtıldı
+    this.lamp(-12.0, H - 0.1, -45.0, 0xffb364, 4.4, 13, false, false);
+    this.lamp(-6.0, H - 0.1, -45.0, 0xffb364, 4.8, 14, false, false);
+    this.lamp(0.0, H - 0.1, -45.0, 0xffb364, 4.6, 13, false, false);
 
     // Yağmur çizgileri (LineSegments: ince düşen yağmur şeritleri)
     const count = 260;
@@ -2328,7 +3636,6 @@ export class Level {
 
     this.addDecal(1.6, 2.1, -55.82, 2.2, 2.0, 0, 0, 'rust_leak', 'evac');
     this.addDecal(-1.5, 0.014, -50.6, 2.0, 1.5, F, 0.5, 'blood_splatter', 'evac');
-    this.addDecal(-12.8, 1.6, -47.82, 1.15, 1.15, 0, 0, 'biohazard_stencil', 'evac');
     this.addDecal(3.2, 1.4, -55.82, 1.1, 1.1, 0, 0, 'bullet_holes', 'evac');
   }
 
@@ -2346,9 +3653,15 @@ export class Level {
       [-3.8, -39.5, 0.2, 0, 'slow', 'lab_reinforce'],
       [2.4, -31.2, -0.4, 1, 'fast', 'lab_reinforce'],
       [7.4, -36.5, 0.3, 1, 'fast', 'lab_iso'],
-      // Bölüm 7: Karantina İhlali (uzak koridorlardan yaklaşır, oyuncu bakarken aniden doğmaz)
-      [-10.2, -36.5, 0.1, 1, 'fast', 'breach'],
-      [-11.8, -14.5, 0.0, 0, 'heavy', 'breach'],
+      // Bölüm 5 & 7: Batı Bakım (başlangıç yönleri çeşitlendirildi — yan yana aynı duruşta beklemezler)
+      [-10.2, -36.5, 2.1, 1, 'fast', 'breach'],
+      [-11.8, -14.5, -1.2, 0, 'heavy', 'breach'],
+      [-11.6, -24.8, 1.7, 0, 'slow', 'west_guard'],
+      [-8.4, -19.2, -2.4, 1, 'fast', 'west_guard'],
+      [-13.0, -17.0, 0.65, 0, 'heavy', 'west_guard'],
+      // Pompa/şalter ilk çalıştırıldığında bir kez uyanan yan geçit takviyeleri
+      [-12.6, -7.2, -1.5, 1, 'fast', 'west_reinforce'],
+      [-8.2, -8.8, 2.5, 0, 'slow', 'west_reinforce'],
       // Bölüm 8: Tahliye Yükleme Rampası (yalnızca gürültülü kapı açılınca uyanır)
       [2.6, -50.2, 0.2, 0, 'heavy', 'evac_guard'],
       [-2.2, -50.6, -0.2, 1, 'fast', 'evac_guard'],
@@ -2361,8 +3674,101 @@ export class Level {
       if (tag === 'lab_screamer') this.labScreamerIdx = i;
       if (tag === 'lab_reinforce') this.labReinforceIndices.push(i);
       if (tag === 'breach') this.breachEnemyIndices.push(i);
+      if (tag === 'west_reinforce') this.westReinforceIndices.push(i);
       if (tag === 'evac_guard') this.evacGuardIndices.push(i);
     });
+  }
+
+  /** Harita genelinde kullanılan paylaşımlı 3B taktik zırh yeleği modeli (sırtı zeminde düz yatar). */
+  private createArmorVestModel(pos: THREE.Vector3): THREE.Group {
+    if (!this.armorVestMats) {
+      const lc = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+      let labelTex: THREE.CanvasTexture | null = null;
+      if (lc) {
+        lc.width = 128; lc.height = 48;
+        const lctx = lc.getContext('2d')!;
+        lctx.fillStyle = '#0e1824';
+        lctx.fillRect(0, 0, 128, 48);
+        lctx.strokeStyle = '#62c4ff';
+        lctx.lineWidth = 4;
+        lctx.strokeRect(3, 3, 122, 42);
+        lctx.fillStyle = '#8ad8ff';
+        lctx.font = 'bold 26px "Segoe UI", Arial, sans-serif';
+        lctx.textAlign = 'center';
+        lctx.textBaseline = 'middle';
+        lctx.fillText('ZIRH', 64, 25);
+        labelTex = new THREE.CanvasTexture(lc);
+        labelTex.colorSpace = THREE.SRGBColorSpace;
+        this.ownedTexs.push(labelTex);
+      }
+      const fabric = new THREE.MeshStandardMaterial({ color: 0x1b2738, roughness: 0.84, metalness: 0.08 });
+      const plate = new THREE.MeshStandardMaterial({ color: 0x101824, roughness: 0.66, metalness: 0.24 });
+      const buckle = new THREE.MeshStandardMaterial({ color: 0x3b4852, roughness: 0.45, metalness: 0.72 });
+      const label = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: labelTex ?? undefined,
+        emissive: 0x3ea8e8,
+        emissiveIntensity: 0.22,
+        roughness: 0.5,
+      });
+      this.armorVestMats = { fabric, plate, buckle, label };
+      this.ownedMats.push(fabric, plate, buckle, label);
+    }
+    const m = this.armorVestMats;
+    const vest = new THREE.Group();
+    // Ana gövde (sırt + yan kanatlar)
+    const torsoGeo = new THREE.BoxGeometry(0.42, 0.46, 0.11);
+    const strapGeo = new THREE.BoxGeometry(0.09, 0.18, 0.09);
+    const plateGeo = new THREE.BoxGeometry(0.32, 0.28, 0.045);
+    const molleGeo = new THREE.BoxGeometry(0.30, 0.025, 0.018);
+    const buckleGeo = new THREE.BoxGeometry(0.06, 0.045, 0.06);
+    const tagGeo = new THREE.PlaneGeometry(0.14, 0.052);
+    this.ownedGeos.push(torsoGeo, strapGeo, plateGeo, molleGeo, buckleGeo, tagGeo);
+
+    const torso = new THREE.Mesh(torsoGeo, m.fabric);
+    torso.castShadow = true;
+    torso.receiveShadow = true;
+    vest.add(torso);
+    // U-şeklinde boyun açıklığı bırakan omuz askıları
+    for (const sx of [-0.145, 0.145]) {
+      const strap = new THREE.Mesh(strapGeo, m.fabric);
+      strap.position.set(sx, 0.29, 0.0);
+      strap.castShadow = true;
+      vest.add(strap);
+    }
+    // Ön balistik göğüs plakası + MOLLE dikiş şeritleri
+    const plate = new THREE.Mesh(plateGeo, m.plate);
+    plate.position.set(0, -0.02, 0.062);
+    plate.castShadow = true;
+    vest.add(plate);
+    for (const my of [-0.11, -0.05, 0.01]) {
+      const bar = new THREE.Mesh(molleGeo, m.fabric);
+      bar.position.set(0, my, 0.088);
+      vest.add(bar);
+    }
+    // Yan gergi tokaları
+    for (const sx of [-0.225, 0.225]) {
+      for (const by of [-0.12, 0.06]) {
+        const bk = new THREE.Mesh(buckleGeo, m.buckle);
+        bk.position.set(sx, by, 0.01);
+        vest.add(bk);
+      }
+    }
+    // Küçük açık mavi "ZIRH" etiketi
+    const tag = new THREE.Mesh(tagGeo, m.label);
+    tag.position.set(0, 0.08, 0.089);
+    vest.add(tag);
+
+    // Sırtı zemine gelecek şekilde yatır ve altını Y=pos.y üzerine tam oturt
+    const wrapper = new THREE.Group();
+    vest.rotation.x = -Math.PI / 2;
+    wrapper.add(vest);
+    wrapper.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(wrapper);
+    wrapper.position.set(pos.x, pos.y - b.min.y, pos.z);
+    wrapper.rotation.y = (pos.x + pos.z) * 0.25;
+    (this.zoneGroups.get(this.buildZone) ?? this.scene).add(wrapper);
+    return wrapper;
   }
 
   private makePickupBox(pos: THREE.Vector3, _accentHex: number, bodyHex: number): THREE.Group {
@@ -2397,28 +3803,40 @@ export class Level {
 
   private renderTerminalScreen(): void {
     if (!this.termScreen) return;
-    if (this.powerOn) {
+    if (this.powerOn && this.terminalUsed) {
       this.termScreen.drawStatus(
-        'SEKTÖR-7 — ALARM',
-        '#ff6654',
-        '#170504',
+        'SEKTÖR-7 — GEÇİŞ ONAYLI',
+        '#5aff9a',
+        '#03160c',
         [
           { img: this.fluentIcons.lockOpen, color: '#5aff9a', text: 'DEPO KAPISI: KİLİT AÇIK' },
-          { img: this.fluentIcons.warning, color: '#ff5240', text: 'UYARI: HAREKET ALGILANDI!' },
+          { img: this.fluentIcons.warning, color: '#ffbb44', text: 'GÜÇ: AKTİF (%100)' },
         ],
-        ['> ANA GÜÇ: AKTİF (%100)', '> GÖREV: DEPOYA İLERLE'],
-        '#ffd0b8',
+        ['> TERMİNAL ONAYI: VERİLDİ', '> GÖREV: DEPOYA İLERLE'],
+        '#a8ffd0',
+      );
+    } else if (this.powerOn && !this.terminalUsed) {
+      this.termScreen.drawStatus(
+        'TERMİNAL ONAYI BEKLENİYOR',
+        '#ffc83c',
+        '#1a1203',
+        [
+          { img: this.fluentIcons.lockClosed, color: '#ffc83c', text: 'DEPO KAPISI: ONAY GEREKLİ' },
+          { img: this.fluentIcons.warning, color: '#5aff9a', text: 'GÜÇ: AKTİF (%100)' },
+        ],
+        ['> [E] DEPO GEÇİŞİNE İZİN VER'],
+        '#ffe69c',
       );
     } else if (this.terminalUsed) {
       this.termScreen.drawStatus(
-        'SEKTÖR-7 — RAPOR',
+        'SEKTÖR-7 — İZİN KAYITLI',
         '#6dffb0',
         '#03160c',
         [
-          { img: this.fluentIcons.warning, color: '#ffb844', text: 'HATA: ANA GÜÇ KESİK' },
-          { img: this.fluentIcons.lockClosed, color: '#ff5242', text: 'DEPO KAPISI: KİLİTLİ' },
+          { img: this.fluentIcons.lockClosed, color: '#ff5242', text: 'DEPO KAPISI: GÜÇ GEREKLİ' },
+          { img: this.fluentIcons.warning, color: '#ffb844', text: 'GÜÇ: KESİK (%0)' },
         ],
-        ['> BAKIM GEÇİDİNDEN İLERLE', '> JENERATÖRÜ ÇALIŞTIR'],
+        ['> İZİN: KAYDEDİLDİ', '> JENERATÖRÜ ÇALIŞTIR'],
         '#90ffc8',
       );
     } else {
@@ -2427,10 +3845,10 @@ export class Level {
         '#ffbe55',
         '#140b03',
         [
-          { img: this.fluentIcons.warning, color: '#ffaa33', text: 'DURUM: ANA GÜÇ KESİK' },
           { img: this.fluentIcons.lockClosed, color: '#ff4b3a', text: 'DEPO KAPISI: KİLİTLİ' },
+          { img: this.fluentIcons.warning, color: '#ffaa33', text: 'GÜÇ: KESİK (%0)' },
         ],
-        ['> YEDEK: BAKIM GEÇİDİ ->', '> [E] TERMİNALİ İNCELE'],
+        ['> [E] DEPO GEÇİŞİNE İZİN VER', '> YEDEK: BAKIM GEÇİDİ →'],
         '#f2c88c',
       );
     }
@@ -2503,8 +3921,8 @@ export class Level {
   }
 
   wakeAllInfected(): void {
-    // Jeneratör açılınca yalnızca depo bölgesindeki enfekteler uyanır (araştırma & tahliye erken uyanmaz)
-    this.infected.slice(1, 5).forEach((inf, i) => inf.wake(i * 0.9));
+    // Jeneratör açılınca depo düşmanları kademeli uyanır (aynı karede toplu A* yükünü önler)
+    this.infected.slice(1, 5).forEach((inf, i) => inf.wake(0.4 + i * 1.0));
   }
 
   /** Araştırma kanadı çığlıkçısı çığlığını tamamlarsa çevredeki destek düşmanları uyandırır. */
@@ -2568,6 +3986,13 @@ export class Level {
     this.quietDoorOpened = this.campaign.quietDoorOpened;
     this.evacRoute = this.campaign.evacRoute;
 
+    const usedSet = new Set(wd.usedInteractables);
+    // Eski kayıt uyumluluğu: pompalıyı zaten almış oyuncu depoya girmiştir -> geride kilitli kalmasın
+    if (this.powerOn && usedSet.has('weapon_shotgun')) {
+      this.terminalUsed = true;
+      this.campaign.terminalUsed = true;
+    }
+
     if (this.powerOn) {
       this.leverPivot.rotation.x = -0.55;
       this.genLeverAnim = 1;
@@ -2575,7 +4000,6 @@ export class Level {
       if (this.genGlbLeverPivot) this.genGlbLeverPivot.rotation.x = 1.52;
       this.genBeaconMat.emissive.setHex(0x28ff70);
       for (const bm of this.genGlbBeaconMats) bm.emissive.setHex(0x28ff70);
-      this.enableDepotEntry();
       this.setBoomBoxLit(true);
       if (this.campaign.circuitMode === 'both' || this.campaign.circuitMode === 'lights') {
         this.seqIndex = this.warehouseLamps.length;
@@ -2587,22 +4011,49 @@ export class Level {
       }
       this.savedCheckpoints.add('warehouse_entry');
     }
+    this.syncSecurityDoorState();
     if (this.campaign.freightRerouted) {
       this.freightAnimActive = false;
       this.freightAnimT = 5.0;
       this.setFreightCratePose(-3.25, 0.85);
       if (this.freightLampMat) this.freightLampMat.emissive.setHex(0x30ff80);
-      this.updateFreightScreen('open');
+      this.updateFreightScreen('open', 1.0);
       this.researchDoor.setLocked(false);
       this.updateResearchDoorIndicator(true);
     }
+    this.ventWheelTargetA = this.campaign.valveA * (Math.PI / 2);
+    this.ventWheelAngleA = this.ventWheelTargetA;
+    if (this.ventWheelA) this.ventWheelA.rotation.x = this.ventWheelAngleA;
+    this.ventWheelTargetB = this.campaign.valveB * (Math.PI / 2);
+    this.ventWheelAngleB = this.ventWheelTargetB;
+    if (this.ventWheelB) this.ventWheelB.rotation.x = this.ventWheelAngleB;
     this.renderVentScreen();
     if (this.elevatorCalled) {
       this.labExitDoor.setLocked(false);
       this.savedCheckpoints.add('research_exit');
     }
+    this.syncLabExitIndicator();
+    this.renderElevScreen();
+    if (this.campaign.waterDrained) {
+      this.westDrainActive = false;
+      this.westDrainAnim = 1;
+      if (this.westWaterMat) this.westWaterMat.uniforms.uDrain.value = 1;
+      if (this.westWaterMesh) {
+        this.westWaterMesh.position.y = -0.205;
+        this.westWaterMesh.visible = false;
+      }
+      if (this.westPumpGaugeNeedle) this.westPumpGaugeNeedle.rotation.z = -0.6;
+      if (this.westPumpLampMat) this.westPumpLampMat.emissive.setHex(0x28ff78);
+      if (this.westPumpLeverPivot) this.westPumpLeverPivot.rotation.z = 0.65;
+    }
+    if (this.campaign.westPowerCut) {
+      if (this.westBreakerLampMat) this.westBreakerLampMat.emissive.setHex(0x28ff78);
+      if (this.westBreakerLeverPivot) this.westBreakerLeverPivot.rotation.z = -0.65;
+    }
+    this.syncPumpSign(this.campaign.waterDrained ? 'done' : 'ready');
+    this.syncBreakerSign();
+    this.syncWestWarnSign();
     if (isWestHazardCleared(this.campaign)) {
-      if (this.campaign.waterDrained && this.westWaterMesh) this.westWaterMesh.visible = false;
       if (this.westSparkLight) this.westSparkLight.intensity = 0;
       this.dataCenterDoor.setLocked(false);
     }
@@ -2611,8 +4062,11 @@ export class Level {
     }
     if (this.campaign.breachCleared) {
       this.breachDoor.setLocked(false);
+      if (this.breachPanelLampMat) this.breachPanelLampMat.emissive.setHex(0x28ff78);
     }
+    this.syncBreachPanels();
     if (this.shortcutOpened) this.shortcutDoor.setLocked(false);
+    this.syncShortcutPanel();
     if (this.loadingDoorOpened) {
       this.loadingBayDoor.setLocked(false);
       this.evacRoute = 'loud';
@@ -2621,12 +4075,34 @@ export class Level {
       this.quietBypassDoor.setLocked(false);
       if (!this.loadingDoorOpened) this.evacRoute = 'quiet';
     }
+    this.syncQuietPanel();
+    if (this.campaign.evacRadioCalled) {
+      if (this.evacVehicleBeaconMat) this.evacVehicleBeaconMat.emissive.setHex(0x28ff78);
+      this.evacDoorAnim = this.evacDoorTarget = 1;
+      if (this.evacDoorLeftPivot) this.evacDoorLeftPivot.rotation.y = 1.65;
+      if (this.evacDoorRightPivot) this.evacDoorRightPivot.rotation.y = -1.65;
+      const boardIt = this.interactables.find((i) => i.id === 'evac_board');
+      if (boardIt) boardIt.enabled = !this.campaign.evacBoarded;
+    }
 
-    const usedSet = new Set(wd.usedInteractables);
     for (const it of this.interactables) {
       if (usedSet.has(it.id)) {
         it.used = true;
         if (it.mesh) it.mesh.visible = false;
+      }
+    }
+    if (this.campaign.raf04Opened) {
+      this.raf04OpenAnim = 1;
+      this.raf04OpenTarget = 1;
+      if (this.raf04LeftPivot) this.raf04LeftPivot.rotation.y = -1.72;
+      if (this.raf04RightPivot) this.raf04RightPivot.rotation.y = 1.72;
+      if (this.raf04LightMat) this.raf04LightMat.emissiveIntensity = 0.95;
+      if (this.raf04InteriorLight) this.raf04InteriorLight.intensity = 1.15;
+      const cabIt = this.interactables.find((i) => i.id === 'raf04_cabinet');
+      if (cabIt) cabIt.used = true;
+      for (const iid of ['weapon_smg', 'lab_medkit', 'raf04_ammo']) {
+        const item = this.interactables.find((i) => i.id === iid);
+        if (item && !item.used) item.enabled = true;
       }
     }
     if (this.campaign.fusePicked && this.spareFuseGlb) this.spareFuseGlb.visible = false;
@@ -2634,6 +4110,12 @@ export class Level {
       this.fuseStatusLedMat.emissive.setHex(0x663310);
       this.fuseStatusLedMat.emissiveIntensity = 0.55;
     }
+    if (this.campaign.fuseInstalled) {
+      if (this.installedFuseGlb) this.installedFuseGlb.visible = true;
+      if (this.fuseLatchPivot) this.fuseLatchPivot.rotation.x = 0;
+      if (this.fuseSlotLedMat) this.fuseSlotLedMat.emissive.setHex(0x28ff78);
+    }
+    this.syncFuseSlotLabel();
     this.updateGeneratorScreen();
     this.renderTerminalScreen();
   }
@@ -2839,6 +4321,14 @@ export class Level {
     }
     placed.push(fuseGlb);
 
+    // Görsel 1: Aynı yedek sigorta modeli KAPI & SİGORTA panosundaki kontak yuvasına montaj için klonlanır
+    const instFuse = place('12_Yedek_Sigorta.glb', 14.8, 0.64, pz + 0.22, genZone, { scale: 1.45, ry: 0, align: 'none' });
+    if (instFuse) {
+      instFuse.visible = this.campaign.fuseInstalled;
+      this.installedFuseGlb = instFuse;
+    }
+    this.syncFuseSlotLabel();
+
     const count = placed.filter(Boolean).length;
     if (count > 0) {
       this.genPropsAttached = true;
@@ -2890,14 +4380,15 @@ export class Level {
     const genericAmmo = { genericAmmoLabel: true };
     const darkMed = { darkMedkit: true };
 
-    // Güvenlik noktası (9mm başlangıç kutusu)
-    swapPickup('ammo_desk', 'ammo_box.glb', 0.22, 0.62, -3.42, cpZone, 0.18);
+    // Güvenlik noktası (9mm başlangıç kutusu — bilgisayardan ayrık konum X=-0.04)
+    swapPickup('ammo_desk', 'ammo_box.glb', -0.04, 0.62, -3.42, cpZone, 0.18);
     // Bakım koridoru servis arabası üstü (duvara yaslı tezgah Y=0.84)
     swapPickup('ammo_corridor', 'ammo_box.glb', 11.86, 0.84, -4.34, corrZone, Math.PI / 2, 1, genericAmmo);
     swapPickup('medkit_corridor', 'medkit_case.glb', 11.86, 0.84, -4.86, corrZone, Math.PI / 2, 1, darkMed);
-    // Depo, Laboratuvar Hazırlık Odası, Batı Bakım ve Veri Merkezi mühimmat/sağlık modelleri
+    // Depo, RAF 04 içi (orta raf Y=0.705), Batı Bakım ve Veri Merkezi mühimmat/sağlık modelleri
     swapPickup('wh_ammo', 'ammo_box.glb', -3.8, 0.0, -23.0, whZone, -0.22, 1, genericAmmo);
-    swapPickup('lab_medkit', 'medkit_case.glb', 9.15, 0.945, -33.6, labZone, -Math.PI / 2, 1, darkMed);
+    swapPickup('lab_medkit', 'medkit_case.glb', 6.98, 0.705, -41.14, labZone, 0.06, 1, darkMed);
+    swapPickup('raf04_ammo', 'ammo_box.glb', 7.62, 0.705, -41.14, labZone, -0.08, 1, genericAmmo);
     swapPickup('mnt_ammo', 'ammo_box.glb', -12.6, 0.0, -16.5, westZone, 0.35, 1, genericAmmo);
     swapPickup('mnt_medkit', 'medkit_case.glb', -12.6, 0.0, -4.2, westZone, -0.28, 1, darkMed);
     swapPickup('dc_ammo', 'ammo_box.glb', -16.8, 0.0, -32.6, dcZone, 0.15, 1, genericAmmo);
@@ -2919,17 +4410,18 @@ export class Level {
     return count;
   }
 
-  /** Depodaki pompalı ve laboratuvardaki hafif makineli noktalarını gerçek dünya modelleriyle değiştirir. */
+  /** Depodaki pompalı, RAF 04'teki hafif makineli ve Batı Bakım'daki taktik tüfeği gerçek 3B dünya modelleriyle değiştirir. */
   attachWeaponWorldModels(): boolean {
     let any = false;
     any = this.attachShotgunWorldModel() || any;
     if (!this.smgWorldAttached && isWeaponGlbLoaded('smg')) {
       const it = this.interactables.find((i) => i.id === 'weapon_smg');
       if (it && !it.used) {
-        const smg = cloneWeaponWorldModel('smg', this.mats);
+        const smg = cloneWeaponWorldModel('smg', this.mats, 'rack');
         if (smg) {
-          smg.position.set(7.4, 0.004, -34.0);
-          smg.rotation.y = 0.42;
+          // Görsel 3: Üst bölmenin sağında yatay askı (dipçik solda, namlu sağda, geniş yan yüz +Z'de)
+          smg.scale.setScalar(0.80);
+          smg.position.set(7.46, 1.68, -41.18);
           smg.visible = !it.used;
           if (it.mesh) it.mesh.visible = false;
           (this.zoneGroups.get('lab') ?? this.scene).add(smg);
@@ -2941,6 +4433,27 @@ export class Level {
       } else if (it?.used) {
         if (it.mesh) it.mesh.visible = false;
         this.smgWorldAttached = true;
+      }
+    }
+    if (!this.rifleWorldAttached && isWeaponGlbLoaded('rifle')) {
+      const it = this.interactables.find((i) => i.id === 'weapon_rifle');
+      if (it && !it.used) {
+        const rifle = cloneWeaponWorldModel('rifle', this.mats);
+        if (rifle) {
+          // Batı Bakım'da sarı çizgi yanında zeminde yan yatmış gerçek taktik tüfek
+          rifle.position.set(-10.5, 0.004, -14.0);
+          rifle.rotation.y = 0.52;
+          rifle.visible = !it.used;
+          if (it.mesh) it.mesh.visible = false;
+          (this.zoneGroups.get('west') ?? this.scene).add(rifle);
+          this.maintenancePropRoots.push(rifle);
+          it.mesh = rifle;
+          this.rifleWorldAttached = true;
+          any = true;
+        }
+      } else if (it?.used) {
+        if (it.mesh) it.mesh.visible = false;
+        this.rifleWorldAttached = true;
       }
     }
     return any;
@@ -3082,6 +4595,93 @@ export class Level {
       this.genGlbLeverPivot.rotation.x = ease * 1.52;
     }
 
+    // Görsel 1: Sigorta kontaklara kayar, kilit mandalı kapanır, yuva LED'i yeşile döner
+    if (this.fuseInstallActive) {
+      this.fuseInstallAnim = Math.min(1, this.fuseInstallAnim + dt / 0.65);
+      const u = this.fuseInstallAnim;
+      if (this.installedFuseGlb) {
+        const slideT = Math.min(1, u / 0.65);
+        this.installedFuseGlb.position.z = THREE.MathUtils.lerp(-14.77 + 0.42, -14.77 + 0.21, slideT);
+      }
+      if (u > 0.65 && this.fuseLatchPivot) {
+        const latchT = (u - 0.65) / 0.35;
+        this.fuseLatchPivot.rotation.x = THREE.MathUtils.lerp(-1.15, 0, latchT);
+      }
+      if (u >= 1) {
+        this.fuseInstallActive = false;
+        if (this.fuseSlotLedMat) this.fuseSlotLedMat.emissive.setHex(0x28ff78);
+        this.syncFuseSlotLabel();
+      }
+    }
+
+    // RAF 04 ekipman dolabı çift kapak açılma animasyonu (dışa doğru ~98°)
+    if (this.raf04OpenAnim !== this.raf04OpenTarget) {
+      this.raf04OpenAnim = Math.min(this.raf04OpenTarget, this.raf04OpenAnim + dt * 1.85);
+      const u = this.raf04OpenAnim;
+      const ease = u * u * (3 - 2 * u);
+      if (this.raf04LeftPivot) this.raf04LeftPivot.rotation.y = -ease * 1.72;
+      if (this.raf04RightPivot) this.raf04RightPivot.rotation.y = ease * 1.72;
+    }
+
+    // Havalandırma vana çarkları yumuşak dönüş animasyonu
+    if (this.ventWheelA && Math.abs(this.ventWheelAngleA - this.ventWheelTargetA) > 0.002) {
+      this.ventWheelAngleA = THREE.MathUtils.lerp(this.ventWheelAngleA, this.ventWheelTargetA, Math.min(1, dt * 8.0));
+      this.ventWheelA.rotation.x = this.ventWheelAngleA;
+    }
+    if (this.ventWheelB && Math.abs(this.ventWheelAngleB - this.ventWheelTargetB) > 0.002) {
+      this.ventWheelAngleB = THREE.MathUtils.lerp(this.ventWheelAngleB, this.ventWheelTargetB, Math.min(1, dt * 8.0));
+      this.ventWheelB.rotation.x = this.ventWheelAngleB;
+    }
+
+    // Batı Bakım pompa/şalter kolu inişleri ve su seviyesi düşüş animasyonu (~3.5 sn, gider ızgarası ortaya çıkar)
+    if (this.westPumpLeverPivot) {
+      const tp = this.campaign.waterDrained ? 0.65 : -0.35;
+      if (Math.abs(this.westPumpLeverPivot.rotation.z - tp) > 0.005) {
+        this.westPumpLeverPivot.rotation.z = THREE.MathUtils.lerp(this.westPumpLeverPivot.rotation.z, tp, Math.min(1, dt * 6.5));
+      }
+    }
+    if (this.westBreakerLeverPivot) {
+      const tb = this.campaign.westPowerCut ? -0.65 : 0.55;
+      if (Math.abs(this.westBreakerLeverPivot.rotation.z - tb) > 0.005) {
+        this.westBreakerLeverPivot.rotation.z = THREE.MathUtils.lerp(this.westBreakerLeverPivot.rotation.z, tb, Math.min(1, dt * 6.5));
+      }
+    }
+    if (this.westDrainActive && this.westDrainAnim < 1) {
+      this.westDrainAnim = Math.min(1, this.westDrainAnim + dt / 3.5);
+      if (this.westWaterMat) this.westWaterMat.uniforms.uDrain.value = this.westDrainAnim;
+      if (this.westWaterMesh) {
+        this.westWaterMesh.position.y = THREE.MathUtils.lerp(-0.045, -0.205, this.westDrainAnim);
+      }
+      if (this.westPumpMotorGrp) {
+        this.westPumpMotorGrp.position.x = -6.58 + Math.sin(time * 48) * 0.004;
+      }
+      if (this.westPumpGaugeNeedle) {
+        this.westPumpGaugeNeedle.rotation.z = THREE.MathUtils.lerp(0.0, -1.25, Math.sin(this.westDrainAnim * Math.PI));
+      }
+      if (this.westDrainAnim >= 1) {
+        this.westDrainActive = false;
+        if (this.westWaterMesh) this.westWaterMesh.visible = false;
+        if (this.westPumpMotorGrp) this.westPumpMotorGrp.position.x = -6.58;
+        if (this.westPumpGaugeNeedle) this.westPumpGaugeNeedle.rotation.z = -0.6;
+        this.syncPumpSign('done');
+      }
+    }
+
+    // Zırhlı kurtarma aracı arka çift kapı animasyonu & biniş zamanlayıcısı
+    if (Math.abs(this.evacDoorAnim - this.evacDoorTarget) > 0.002) {
+      this.evacDoorAnim = THREE.MathUtils.lerp(this.evacDoorAnim, this.evacDoorTarget, Math.min(1, dt * 3.2));
+      if (this.evacDoorLeftPivot) this.evacDoorLeftPivot.rotation.y = this.evacDoorAnim * 1.65;
+      if (this.evacDoorRightPivot) this.evacDoorRightPivot.rotation.y = -this.evacDoorAnim * 1.65;
+    }
+    if (this.evacBoardingActive) {
+      this.evacBoardingT += dt;
+      if (this.evacBoardingT >= 1.0) {
+        this.evacBoardingActive = false;
+        this.campaign.evacBoarded = true;
+        this.events.onCampaignChanged?.();
+      }
+    }
+
     // Raylı vinç yük yönlendirme animasyonu (~5.0 sn: ikaz -> kaldır -> sola Hat-B'ye taşı -> indir)
     if (this.freightAnimActive) {
       this.freightAnimT += dt;
@@ -3090,36 +4690,41 @@ export class Level {
         const u = Math.max(0, Math.min(1, (v - a) / (b - a)));
         return u * u * (3 - 2 * u);
       };
+      if (this.freightBtnMesh) this.freightBtnMesh.position.z = 0.228;
       if (this.freightLampMat) {
         this.freightLampMat.emissiveIntensity = 1.1 + 0.9 * (0.5 + 0.5 * Math.sin(time * 16.0));
       }
       let cx = 0;
       let cy = 0.85;
       if (t < 0.4) {
-        this.updateFreightScreen('lifting');
+        this.updateFreightScreen('lifting', 0);
       } else if (t < 1.8) {
         cy = 0.85 + smooth(0.4, 1.8, t) * 1.20;
-        this.updateFreightScreen('lifting');
+        this.updateFreightScreen('lifting', 0);
       } else if (t < 3.8) {
+        const p = smooth(1.8, 3.8, t);
         cy = 2.05;
-        cx = -3.25 * smooth(1.8, 3.8, t);
-        this.updateFreightScreen('moving');
+        cx = -3.25 * p;
+        this.updateFreightScreen('moving', p);
       } else if (t < 5.0) {
-        cx = -3.25;
         cy = 2.05 - smooth(3.8, 5.0, t) * 1.20;
-        this.updateFreightScreen('moving');
+        cx = -3.25;
+        this.updateFreightScreen('moving', 1.0);
       } else {
         cx = -3.25;
         cy = 0.85;
         this.freightAnimActive = false;
         this.campaign.freightRerouted = true;
+        if (this.freightBtnMesh) this.freightBtnMesh.position.z = 0.242;
         if (this.freightLampMat) {
           this.freightLampMat.emissive.setHex(0x30ff80);
           this.freightLampMat.emissiveIntensity = 1.4;
         }
         this.researchDoor.setLocked(false);
         this.updateResearchDoorIndicator(true);
-        this.updateFreightScreen('open');
+        this.updateFreightScreen('open', 1.0);
+        this.syncBreachPanels();
+        this.syncQuietPanel();
         this.events.onCampaignNotice?.('Yük Hat-B’ye indirildi! Araştırma Kanadı kapısı açıldı.', 3.8);
         this.events.onCampaignChanged?.();
       }
@@ -3145,14 +4750,10 @@ export class Level {
       if (this.wakeTimer < 0) this.wakeAllInfected();
     }
 
-    // Tehlike/alarm ışığı nabzı
+    // Tehlike/alarm ışığı nabzı (renk değişimi yalnızca activateGenerator içinde bir kez yapılır)
     const pulse = 0.65 + 0.35 * Math.sin(time * 4.8);
-    if (this.powerOn) {
-      for (const l of this.alarmLights) l.intensity = 3.2 * pulse;
-      this.alarmLights[1] && this.alarmLights[1].color.setHex(0x28ff70);
-    } else {
-      for (const l of this.alarmLights) l.intensity = 2.0 * pulse;
-    }
+    const alarmScale = this.powerOn ? 3.2 * pulse : 2.0 * pulse;
+    for (let i = 0; i < this.alarmLights.length; i++) this.alarmLights[i].intensity = alarmScale;
 
     // Dinamik oda ışık havuzu: histerezisli mesafe sıralaması (hızlı dönüşlerde ışık titremesini önler)
     const refX = actors[0]?.x ?? 0;
@@ -3206,14 +4807,16 @@ export class Level {
       }
     }
 
-    const lit = this.virtualLamps
-      .filter((vl) => vl.current > 0.05)
-      .map((vl) => {
-        const rawD2 = (vl.pos.x - refX) ** 2 + (vl.pos.z - refZ) ** 2;
-        const score = this.prevPoolLamps.has(vl) ? rawD2 - 0.8 : rawD2;
-        return { vl, score };
-      })
-      .sort((a, b) => a.score - b.score);
+    const lit = this.litScratch;
+    lit.length = 0;
+    for (let i = 0; i < this.virtualLamps.length; i++) {
+      const vl = this.virtualLamps[i];
+      if (vl.current <= 0.05) continue;
+      const rawD2 = (vl.pos.x - refX) ** 2 + (vl.pos.z - refZ) ** 2;
+      const score = this.prevPoolLamps.has(vl) ? rawD2 - 0.8 : rawD2;
+      lit.push({ vl, score });
+    }
+    lit.sort((a, b) => a.score - b.score);
     this.prevPoolLamps.clear();
     for (let i = 0; i < this.lightPool.length; i++) {
       const pl = this.lightPool[i];
@@ -3331,6 +4934,49 @@ export class Level {
     this.freightCollider = null;
     this.freightScreen?.texture.dispose();
     this.freightScreen = null;
+    this.freightBtnMesh = null;
+    this.elevScreen?.texture.dispose();
+    this.elevScreen = null;
+    this.labExitStatusMat = null;
+    this.labExitStatusTexs = null;
+    this.shortcutPanelMat = null;
+    this.shortcutPanelTexs = null;
+    this.shortcutLampMat = null;
+    this.westWarnMat = null;
+    this.westWarnTexs = null;
+    this.litScratch = [];
+    this.breachPanelLampMat = null;
+    this.armorVestMats = null;
+    this.raf04LeftPivot = null;
+    this.raf04RightPivot = null;
+    this.raf04LightMat = null;
+    this.raf04InteriorLight = null;
+    this.ventWheelA = null;
+    this.ventWheelB = null;
+    this.ventNeedle = null;
+    this.westPumpLeverPivot = null;
+    this.westPumpLampMat = null;
+    this.westBreakerLeverPivot = null;
+    this.westBreakerLampMat = null;
+    this.westPumpMotorGrp = null;
+    this.westPumpGaugeNeedle = null;
+    this.westPumpSignMat = null;
+    this.westPumpSignTexs = null;
+    this.westBreakerSignMat = null;
+    this.westBreakerSignTexs = null;
+    this.installedFuseGlb = null;
+    this.fuseLatchPivot = null;
+    this.fuseSlotLedMat = null;
+    this.evacDoorLeftPivot = null;
+    this.evacDoorRightPivot = null;
+    this.evacVehicleBeaconMat = null;
+    this.quietPanelLampMat = null;
+    this.breachStatusScreen?.texture.dispose();
+    this.breachStatusScreen = null;
+    this.breachManualScreen?.texture.dispose();
+    this.breachManualScreen = null;
+    this.quietPanelScreen?.texture.dispose();
+    this.quietPanelScreen = null;
     for (const inf of this.infected) inf.dispose();
     for (const d of this.doors) d.dispose();
     for (const g of this.ownedGeos) if (!disposedGeos.has(g)) g.dispose();

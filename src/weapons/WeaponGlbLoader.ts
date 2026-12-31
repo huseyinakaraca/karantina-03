@@ -336,14 +336,19 @@ export function cloneWeaponGlb(id: WeaponId, mats: Materials): WeaponGlbInstance
  * Önbellekteki silah GLB'sinden kol/el/iskelet düğümlerini dışarıda bırakarak
  * yalnızca silah gövdesinden oluşan hafif bir dünya (pickup) modeli klonlar.
  */
-export function cloneWeaponWorldModel(id: 'shotgun' | 'smg', mats?: Materials): THREE.Group | null {
+export function cloneWeaponWorldModel(id: 'shotgun' | 'smg' | 'rifle', mats?: Materials, mode: 'floor' | 'rack' = 'floor'): THREE.Group | null {
   const src = cachedScenes.get(id);
   if (!src) return null;
   const gunNode = src.getObjectByName(ROOT_NAMES[id]);
   if (!gunNode) return null;
 
   const wrapper = new THREE.Group();
-  wrapper.name = id === 'smg' ? 'S7_SMG_WorldPickup' : 'S7_Shotgun_WorldPickup';
+  wrapper.name =
+    id === 'rifle'
+      ? 'S7_Rifle_WorldPickup'
+      : id === 'smg'
+        ? 'S7_SMG_WorldPickup'
+        : 'S7_Shotgun_WorldPickup';
   const gunClone = gunNode.clone(true);
 
   const armPrefixes = ['S7_Arms', 'S7_Hand', 'Hand_', 'Wrist_', 'Forearm_', 'Index_', 'Middle_', 'Pinky_', 'Ring_', 'Thumb_', 'S7_ReloadShell'];
@@ -380,15 +385,26 @@ export function cloneWeaponWorldModel(id: 'shotgun' | 'smg', mats?: Materials): 
     }
   });
 
-  // Gerçekçi yerleştirme: yan yatmış pozisyona göre merkezle ve altını Y=0'a oturt
+  // Yerleştirme: 'rack' -> duvarda/dolapta yatay askı (dipçik solda, namlu sağda, geniş yan yüz +Z'ye bakar)
+  //              'floor' -> zeminde yan yatmış pozisyon (tabanı Y=0'a oturur)
   wrapper.add(gunClone);
-  gunClone.rotation.set(0, 0, id === 'smg' ? Math.PI / 2 - 0.12 : Math.PI / 2 - 0.14);
-  wrapper.updateMatrixWorld(true);
-  const b = new THREE.Box3().setFromObject(wrapper);
-  const c = b.getCenter(new THREE.Vector3());
-  gunClone.position.x -= c.x;
-  gunClone.position.z -= c.z;
-  gunClone.position.y -= b.min.y;
+  if (mode === 'rack') {
+    gunClone.rotation.set(0, Math.PI / 2, 0);
+    wrapper.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(wrapper);
+    const c = b.getCenter(new THREE.Vector3());
+    gunClone.position.x -= c.x;
+    gunClone.position.y -= c.y;
+    gunClone.position.z -= c.z;
+  } else {
+    gunClone.rotation.set(0, 0, id === 'rifle' ? Math.PI / 2 - 0.10 : id === 'smg' ? Math.PI / 2 - 0.12 : Math.PI / 2 - 0.14);
+    wrapper.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(wrapper);
+    const c = b.getCenter(new THREE.Vector3());
+    gunClone.position.x -= c.x;
+    gunClone.position.z -= c.z;
+    gunClone.position.y -= b.min.y;
+  }
   return wrapper;
 }
 

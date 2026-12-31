@@ -8,6 +8,7 @@ export type { InfectedType };
 
 export type InfectedState =
   | 'dormant'
+  | 'investigate'
   | 'chase'
   | 'windup'
   | 'attack'
@@ -163,6 +164,11 @@ export class Infected {
   speed: number;
 
   private path: Vec2[] = [];
+  private investigateTarget: Vec2 | null = null;
+  private lastKnownTarget: Vec2 | null = null;
+  private senseTimer = 0;
+  private lostLosT = 0;
+  private searchWaitT = 0;
   private repath = 0;
   private walkPhase = Math.random() * 6;
   private lastStepHalf = 0;
@@ -201,6 +207,8 @@ export class Infected {
     this.yaw = yaw;
     this.speed = this.spec.speed * (0.94 + Math.random() * 0.12);
     this.limp = type === 'slow' && Math.random() < 0.6 ? 1 : 0;
+    this.repath = 0.25 + (id % 5) * 0.14;
+    this.senseTimer = (id % 6) * 0.06;
     this.prevX = x;
     this.prevZ = z;
 
@@ -267,11 +275,25 @@ export class Infected {
   }
 
   wake(delay = 0): void {
-    if (this.state === 'dormant') {
+    if (this.state === 'dormant' || this.state === 'investigate') {
       this.wakeDelay = delay;
       this.state = 'chase';
       this.stateT = -delay;
+      this.lostLosT = 0;
     }
+  }
+
+  /** Ses kaynağına dönüp araştırmaya geçer (duvar/kapı arkası ani takibe geçmez, kademeli tepki verir). */
+  alertNoise(pos: Vec2, radius: number): void {
+    if (!this.alive) return;
+    if (this.state !== 'dormant' && this.state !== 'investigate') return;
+    if (Math.hypot(this.body.x - pos.x, this.body.z - pos.z) > radius) return;
+    this.investigateTarget = { x: pos.x, z: pos.z };
+    this.wakeDelay = 0.12 + (this.id % 4) * 0.08;
+    this.state = 'investigate';
+    this.stateT = -this.wakeDelay;
+    this.searchWaitT = 0;
+    this.repath = 0;
   }
 
   hitSpheres(): { zone: HitZone; x: number; y: number; z: number; r: number }[] {
@@ -361,7 +383,9 @@ export class Infected {
 
   private anim(): AnimState {
     switch (this.state) {
-      case 'chase': return this.stateT < 0 || this.lastActualSpeed < 0.12 ? 'idle' : 'walk';
+      case 'chase':
+      case 'investigate':
+        return this.stateT < 0 || this.lastActualSpeed < 0.12 ? 'idle' : 'walk';
       case 'screamPrep':
       case 'scream': return 'windup';
       case 'dormant': return 'idle';
@@ -382,11 +406,80 @@ export class Infected {
     const stepStartX = b.x, stepStartZ = b.z;
     let wantsMove = false;
 
+    // Görsel 5: Canlı ve ölü tüm enfekteler alçaltılmış su havzasında gerçek zemin kotunu izler
+    const floorY = ctx.world.baseFloorAt(b.x, b.z);
+    if (Math.abs(b.y - floorY) > 0.002) {
+      b.y = THREE.MathUtils.lerp(b.y, floorY, Math.min(1, dt * 12));
+      this.root.position.y = b.y;
+    }
+
     if (this.state === 'dormant') {
       this.groanT -= dt;
       if (this.groanT <= 0) {
         this.groanT = 4 + Math.random() * 5;
         ctx.onGroan(this.position, 0.75);
+      }
+      // Kademeli algı (her 0.22 sn): ön görüş alanında 13.5 m, arkadan sessiz yaklaşmada 2.6 m
+      this.senseTimer -= dt;
+      if (pl.alive && this.senseTimer <= 0) {
+        this.senseTimer = 0.22;
+        if (dist < 13.8) {
+          const chestY = b.y + 1.3 * this.spec.heightScale;
+          const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+          const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
+          const inFront = dot > 0.35 && dist <= 13.5;
+          const tooClose = dist <= 2.6;
+          if ((inFront || tooClose) && !ctx.world.segmentBlocked(b.x, chestY, b.z, pl.x, pl.y + 1.2, pl.z)) {
+            this.lastKnownTarget = { x: pl.x, z: pl.z };
+            this.wake(0.08 + (this.id % 3) * 0.09);
+          }
+        }
+      }
+    } else if (this.state === 'investigate' && this.stateT >= 0) {
+      this.senseTimer -= dt;
+      if (pl.alive && this.senseTimer <= 0 && dist <= 14.0) {
+        this.senseTimer = 0.22;
+        const chestY = b.y + 1.3 * this.spec.heightScale;
+        if (!ctx.world.segmentBlocked(b.x, chestY, b.z, pl.x, pl.y + 1.2, pl.z)) {
+          this.lastKnownTarget = { x: pl.x, z: pl.z };
+          this.wake(0);
+        }
+      }
+      if (this.investigateTarget) {
+        const it = this.investigateTarget;
+        const dGoal = Math.hypot(it.x - b.x, it.z - b.z);
+        this.face(it.x, it.z, dt, 6);
+        if (dGoal > 1.4) {
+          this.repath -= dt;
+          if (this.repath <= 0) {
+            this.repath = 0.65 + Math.random() * 0.15;
+            const p = ctx.nav.findPath({ x: b.x, z: b.z }, it);
+            if (p) {
+              this.path = p;
+              if (this.path.length > 1) this.path.shift();
+            }
+          }
+          let tx = it.x, tz = it.z;
+          if (this.path.length) {
+            const wp = this.path[0];
+            if (Math.hypot(wp.x - b.x, wp.z - b.z) < 0.42 && this.path.length > 1) this.path.shift();
+            tx = this.path[0].x;
+            tz = this.path[0].z;
+          }
+          const mx = Math.hypot(tx - b.x, tz - b.z) || 1;
+          const step = this.speed * 0.85 * dt;
+          this.stepBody(((tx - b.x) / mx) * step, ((tz - b.z) / mx) * step, ctx, others);
+          wantsMove = true;
+        } else {
+          this.searchWaitT += dt;
+          if (this.searchWaitT >= 2.2) {
+            this.investigateTarget = null;
+            this.state = 'dormant';
+            this.stateT = 0;
+          }
+        }
+      } else {
+        this.state = 'dormant';
       }
     } else if (this.state === 'chase' && this.stateT >= 0) {
       this.groanT -= dt;
@@ -395,8 +488,20 @@ export class Infected {
         ctx.onGroan(this.position, 1);
       }
       if (pl.alive) {
-        const chestY = 1.3 * this.spec.heightScale;
+        const chestY = b.y + 1.3 * this.spec.heightScale;
         const los = !ctx.world.segmentBlocked(b.x, chestY, b.z, pl.x, pl.y + 1.2, pl.z);
+        if (los) {
+          this.lastKnownTarget = { x: pl.x, z: pl.z };
+          this.lostLosT = 0;
+        } else {
+          this.lostLosT += dt;
+          if (this.lostLosT > 3.5 && this.lastKnownTarget) {
+            this.investigateTarget = { ...this.lastKnownTarget };
+            this.state = 'investigate';
+            this.stateT = 0;
+            this.searchWaitT = 0;
+          }
+        }
 
         if (
           this.type === 'screamer' &&
@@ -413,7 +518,7 @@ export class Infected {
         } else {
           this.repath -= dt;
           if (this.repath <= 0) {
-            this.repath = 0.32 + Math.random() * 0.1;
+            this.repath = (dist > 14 ? 0.85 : 0.42) + Math.random() * 0.12;
             const p = ctx.nav.findPath({ x: b.x, z: b.z }, { x: pl.x, z: pl.z });
             if (p) {
               this.path = p;
@@ -513,7 +618,7 @@ export class Infected {
     if (wantsMove) {
       if (Math.hypot(b.x - this.prevX, b.z - this.prevZ) < 0.18 * dt) this.stuckT += dt;
       else this.stuckT = 0;
-      if (this.stuckT > 0.6) {
+      if (this.stuckT > 1.1) {
         this.repath = 0;
         this.stuckT = 0;
       }

@@ -144,6 +144,10 @@ describe('Save', () => {
         quietDoorOpened: false,
         usedInteractables: ['terminal', 'spare_fuse', 'freight_panel'],
         campaign: {
+          raf04Opened: true,
+          westReinforcementsWoken: true,
+          evacRadioCalled: false,
+          evacBoarded: false,
           terminalUsed: true,
           starterAmmoPicked: true,
           circuitMode: 'both',
@@ -179,6 +183,7 @@ describe('Save', () => {
     expect(cp?.world.campaign?.dataChoice).toBe('broadcast');
     expect(cp?.world.campaign?.targetPersonnelIdx).toBe(3);
     expect(cp?.world.campaign?.pressureStabilized).toBe(true);
+    expect(cp?.world.campaign?.raf04Opened).toBe(true);
     expect(cp?.world.campaign?.logsFound).toHaveLength(3);
   });
 });

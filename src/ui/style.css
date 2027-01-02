@@ -37,7 +37,9 @@ html, body {
 }
 .alarm-tint {
   position: fixed; inset: 0; pointer-events: none; opacity: 0;
-  box-shadow: inset 0 0 110px rgba(210, 28, 18, 0.35);
+  /* Keep the pulsing alarm on a composited layer. */
+  will-change: opacity;
+  background: radial-gradient(ellipse at center, transparent 62%, rgba(210, 28, 18, 0.35) 100%);
 }
 
 /* HUD */

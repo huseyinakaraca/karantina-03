@@ -3591,7 +3591,9 @@ export class Level {
     this.evacDoorLeftPivot = dLeft;
     this.evacDoorRightPivot = dRight;
     vHull.add(dLeft, dRight);
-    evacGrp.add(vHull);
+    // Keep the headlight in the light list even while the courtyard is culled.
+    // The vehicle leaves the camera frustum indoors and its lamp stays at zero.
+    this.scene.add(vHull);
 
     // Sarı araç çıkış güzergâhı (telsiz, K-07 ve bariyer bu güzergâhın dışında)
     this.decor(2.2, 0.008, -53.2, 11.4, 0.01, 0.14, this.mats.lineYellow, false);

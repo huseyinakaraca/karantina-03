@@ -737,8 +737,17 @@ export class Game {
     const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
     const prevScissorTest = this.renderer.getScissorTest();
     const prevViewport = new THREE.Vector4();
+    const prevScissor = this.renderer.getScissor(new THREE.Vector4());
     this.renderer.getViewport(prevViewport);
     const prevTarget = this.renderer.getRenderTarget();
+    // Warm up materials outside the starting camera's frustum too.
+    const culled: THREE.Object3D[] = [];
+    this.level.scene.traverseVisible(obj => {
+      if (obj.frustumCulled && (obj instanceof THREE.Mesh || obj instanceof THREE.Points)) {
+        culled.push(obj);
+        obj.frustumCulled = false;
+      }
+    });
     try {
       const targetBuf = this.postFx.enabled ? this.postFx.getInputBuffer() : null;
       if (targetBuf) this.renderer.setRenderTarget(targetBuf);
@@ -761,32 +770,34 @@ export class Game {
       } else {
         this.renderer.compile(this.level.scene, this.camera);
       }
+      // Compile the alternate post-processing pipeline at the target resolution
+      // behind the loading screen, before switching profiles during play.
+      if (this.postFx.enabled && this.level instanceof Level) {
+        const alternate = this.postFx.activeMode === 'high' ? 'medium' : 'high';
+        this.renderer.setRenderTarget(prevTarget);
+        this.postFx.configure(this.level.scene, this.camera, alternate, alternate);
+        this.postFx.setSize(window.innerWidth, window.innerHeight);
+        this.postFx.warmup();
+        this.postFx.configure(this.level.scene, this.camera, this.settings.graphics, this.settings.effectsQuality);
+        this.postFx.setSize(window.innerWidth, window.innerHeight);
+      }
       if (this.postFx.enabled) {
         // PostFX (RenderPass + N8AO + EffectPass) tek seferlik tam ısınma (yükleme ekranı altında)
         this.renderer.setRenderTarget(prevTarget);
         this.postFx.warmup();
       } else {
         // Ana ekran framebuffer'ına (ACESFilmic+sRGB) 32x32 kırpılmış tek ısınma karesi
-        const hiddenWorld: THREE.Object3D[] = [];
-        for (const ch of this.level.scene.children) {
-          if (ch !== this.camera && !(ch as THREE.Light).isLight && !(ch as THREE.Sprite).isSprite && ch.visible) {
-            ch.visible = false;
-            hiddenWorld.push(ch);
-          }
-        }
         this.renderer.shadowMap.autoUpdate = false;
         this.renderer.setRenderTarget(null);
         this.renderer.setScissorTest(true);
         this.renderer.setScissor(0, 0, 32, 32);
         this.renderer.setViewport(0, 0, 32, 32);
-        try {
-          this.renderer.render(this.level.scene, this.camera);
-        } finally {
-          for (const ch of hiddenWorld) ch.visible = true;
-        }
+        this.renderer.render(this.level.scene, this.camera);
       }
     } finally {
       this.renderer.setRenderTarget(prevTarget);
+      for (const obj of culled) obj.frustumCulled = true;
+      this.renderer.setScissor(prevScissor);
       this.renderer.setScissorTest(prevScissorTest);
       this.renderer.setViewport(prevViewport);
       this.renderer.shadowMap.autoUpdate = prevShadowAuto;
@@ -919,7 +930,8 @@ export class Game {
     this.cinT = 0;
     this.cinFinished = false;
     this.audio.stopAmbient();
-    this.buildWorld(false);
+    // startGame rebuilds the played world when a new session is requested.
+    if (this.isArena || this.isLookdev || this.elapsed === 0) this.buildWorld(false);
     this.clearPendingShot();
     this.displayedInteractable = null;
     this.input.clearAll();

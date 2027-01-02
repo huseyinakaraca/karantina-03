@@ -48,6 +48,8 @@ class HdrSanitizeEffect extends Effect {
  */
 export class PostFX {
   private composer: EffectComposer | null = null;
+  // Keep compiled passes while releasing full-size targets of inactive profiles.
+  private readonly standby = new Map<PostFxMode, EffectComposer>();
   private scene: THREE.Scene | null = null;
   private camera: THREE.Camera | null = null;
   private mode: PostFxMode = 'off';
@@ -81,12 +83,24 @@ export class PostFX {
       return;
     }
 
-    this.dispose();
+    if (this.scene !== scene || this.camera !== camera) {
+      this.dispose();
+    } else if (this.composer) {
+      this.composer.setSize(64, 64, false);
+      this.standby.set(this.mode, this.composer);
+      this.composer = null;
+    }
     this.scene = scene;
     this.camera = camera;
     this.mode = nextMode;
 
     if (nextMode === 'off') return;
+    const cached = this.standby.get(nextMode);
+    if (cached) {
+      this.standby.delete(nextMode);
+      this.composer = cached;
+      return;
+    }
 
     const w = window.innerWidth || 1280;
     const h = window.innerHeight || 720;
@@ -193,6 +207,8 @@ export class PostFX {
   }
 
   dispose(): void {
+    for (const composer of this.standby.values()) composer.dispose();
+    this.standby.clear();
     if (this.composer) {
       this.composer.dispose();
       this.composer = null;

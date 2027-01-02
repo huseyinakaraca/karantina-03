@@ -1,7 +1,7 @@
 export type GraphicsProfile = 'low' | 'medium' | 'high' | 'custom';
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
 export type EffectsQuality = 'low' | 'medium' | 'high';
-export type FpsLimit = 0 | 30 | 60 | 90 | 120 | 144;
+export type FpsLimit = 30 | 60 | 90;
 
 export interface Settings {
   version: 2;
@@ -11,7 +11,7 @@ export interface Settings {
   shadows: boolean;         // eski kodla uyumlu (shadowQuality !== 'off')
   graphics: GraphicsProfile;
   renderScale: number;      // 60 – 125 (%)
-  fpsLimit: FpsLimit;       // 0 = Sınırsız (Tarayıcı/Monitör VSync)
+  fpsLimit: FpsLimit;
   shadowQuality: ShadowQuality;
   effectsQuality: EffectsQuality;
   brightness: number;       // 70 – 140 (%)
@@ -35,7 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   shadows: true,
   graphics: 'medium',
   renderScale: 100,
-  fpsLimit: 0,
+  fpsLimit: 90,
   shadowQuality: 'medium',
   effectsQuality: 'medium',
   brightness: 100,
@@ -47,7 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const KEY_V1 = 'sektor7.settings.v1';
 const KEY_V2 = 'sektor7.settings.v2';
-const VALID_FPS_LIMITS: FpsLimit[] = [0, 30, 60, 90, 120, 144];
+const VALID_FPS_LIMITS: FpsLimit[] = [30, 60, 90];
 
 const clamp = (v: unknown, lo: number, hi: number, d: number): number => {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : d;

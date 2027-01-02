@@ -241,11 +241,8 @@ export class HUD {
                   <option value="30">30 FPS</option>
                   <option value="60">60 FPS</option>
                   <option value="90">90 FPS</option>
-                  <option value="120">120 FPS</option>
-                  <option value="144">144 FPS</option>
-                  <option value="0">Sınırsız (Monitör VSync)</option>
                 </select>
-                <span class="val" id="val-fps">Sınırsız</span>
+                <span class="val" id="val-fps">90 FPS</span>
               </div>
               <div class="setting-note">Tarayıcı üst sınırı monitör yenileme hızına (VSync) bağlıdır; hareket ve ateş hızı FPS’ten bağımsızdır.</div>
               <div class="setting-row">
@@ -559,7 +556,7 @@ export class HUD {
       scale.value = String(d.renderScale);
       updateResReadout(d.renderScale);
       fpsSel.value = String(d.fpsLimit);
-      q('#val-fps').textContent = d.fpsLimit === 0 ? 'Sınırsız' : `${d.fpsLimit} FPS`;
+      q('#val-fps').textContent = `${d.fpsLimit} FPS`;
       shSel.value = d.shadowQuality;
       q('#val-shadow-q').textContent = labelQ(d.shadowQuality);
       effSel.value = d.effectsQuality;

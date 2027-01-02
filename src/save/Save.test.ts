@@ -54,7 +54,10 @@ describe('Save', () => {
 
     const bad = sanitizeSettings({ renderScale: 999, fpsLimit: 75, brightness: 10, cameraShake: -20 });
     expect(bad.renderScale).toBe(125);
-    expect(bad.fpsLimit).toBe(0);
+    expect(bad.fpsLimit).toBe(90);
+    for (const fpsLimit of [0, 120, 144]) {
+      expect(sanitizeSettings({ fpsLimit }).fpsLimit).toBe(90);
+    }
     expect(bad.brightness).toBe(70);
     expect(bad.cameraShake).toBe(0);
   });

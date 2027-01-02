@@ -1368,13 +1368,13 @@ export class Game {
     this.raf = requestAnimationFrame((t) => this.loop(t));
 
     // FPS sınırı: atlanan karelerde input temizlenmez, hareket/ateş hızı değişmez
-    if (this.settings.fpsLimit > 0) {
-      if (this.nextFrameDueMs === 0) this.nextFrameDueMs = ts;
-      if (ts < this.nextFrameDueMs - 0.35) return;
-      const interval = 1000 / this.settings.fpsLimit;
-      this.nextFrameDueMs = Math.max(ts - interval, this.nextFrameDueMs + interval);
-      if (ts - this.nextFrameDueMs > 100) this.nextFrameDueMs = ts;
+    if (ts < this.nextFrameDueMs - 0.35) return;
+    const interval = 1000 / this.settings.fpsLimit;
+    // Uzun bir duraklamadan sonra kaçan kareleri peş peşe çizme.
+    if (this.nextFrameDueMs === 0 || ts - this.nextFrameDueMs >= interval) {
+      this.nextFrameDueMs = ts;
     }
+    this.nextFrameDueMs += interval;
 
     const rawDt = (ts - this.lastTs) / 1000;
     this.lastTs = ts;

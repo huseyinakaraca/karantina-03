@@ -318,6 +318,31 @@ export class AudioEngine {
     if (!this.ready()) return; const t = this.ctx!.currentTime, d = this.dest(pos, 6, 0.6);
     for (let i = 0; i < 3; i++) this.tone(t + i * 0.55, 'sawtooth', 620, 880, 0.45, 0.14, d, 0.03);
   }
+  evacEngine(): void {
+    if (!this.ready()) return;
+    const c = this.ctx!, t = c.currentTime;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.26, t + 1.0);
+    g.gain.setValueAtTime(0.26, t + 5.5);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 9.2);
+    g.connect(this.sfx);
+    const o1 = c.createOscillator(); o1.type = 'sawtooth';
+    o1.frequency.setValueAtTime(38, t);
+    o1.frequency.linearRampToValueAtTime(58, t + 2.8);
+    o1.frequency.exponentialRampToValueAtTime(102, t + 6.4);
+    o1.frequency.linearRampToValueAtTime(76, t + 9.0);
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 185; lp.Q.value = 1.2;
+    o1.connect(lp); lp.connect(g);
+    const ns = c.createBufferSource(); ns.buffer = this.noiseBuf; ns.loop = true;
+    const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 320; nf.Q.value = 0.7;
+    const ng = c.createGain(); ng.gain.value = 0.22;
+    ns.connect(nf); nf.connect(ng); ng.connect(g);
+    o1.start(t); ns.start(t);
+    o1.stop(t + 9.4); ns.stop(t + 9.4);
+    // Kepenk açılış mekanik uğultusu
+    this.tone(t + 0.4, 'triangle', 95, 130, 2.4, 0.08, this.sfx, 0.15);
+  }
 
   // ---------- Ortam ----------
   startAmbient(): void {

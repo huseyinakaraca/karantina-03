@@ -17,7 +17,7 @@ import { HUD, ScreenMode } from '../ui/HUD';
 import { Minimap } from '../ui/Minimap';
 import { PostFX } from './PostFX';
 import {
-  applyGraphicsPreset, CHECKPOINT_KEY, CheckpointId, CheckpointSave, FpsLimit, GraphicsProfile, loadCheckpoint, PLAYTEST_CHECKPOINT_KEY, loadSettings, saveCheckpoint, saveSettings, Settings,
+  applyGraphicsPreset, CHECKPOINT_KEY, CheckpointId, CheckpointSave, clearCheckpoint, FpsLimit, GraphicsProfile, loadCheckpoint, PLAYTEST_CHECKPOINT_KEY, loadSettings, saveCheckpoint, saveSettings, Settings,
 } from '../save/Save';
 import { isPlaytestSearch, PlaytestTracker } from '../save/Playtest';
 import { Infected, WorldCtx } from '../enemies/Infected';
@@ -103,6 +103,10 @@ export class Game {
   };
   private raf = 0;
   private shotBlockSprint = 0;
+  private cinT = 0;
+  private cinFinished = false;
+  private cinSummary = '';
+  private cinVec = new THREE.Vector3();
 
   constructor(private canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.settings = loadSettings();
@@ -288,17 +292,31 @@ export class Game {
         this.audio.beep(true);
         if (this.level instanceof Level) {
           this.objective = getShortObjective(this.level.campaign);
+          if (this.level.powerOn) {
+            this.hud.toast('Depo geçiş izni onaylandı! Depo kapısı açıldı.', 3.6);
+          } else {
+            this.hud.toast('Depo geçiş izni kaydedildi! Kapıyı açmak için Bakım Geçidinden jeneratörü çalıştır.', 4.2);
+          }
         } else {
           this.objective = 'Bakım geçidinden jeneratör odasına ulaş';
+          this.hud.toast('Güç kesik! Bakım geçidinden jeneratörü çalıştır.', 4.0);
         }
-        this.hud.toast('Güç kesik! Bakım geçidinden jeneratörü çalıştır.', 4.0);
       },
       onPowerOn: () => {
         this.audio.generatorStart(this.level.genPos);
         this.audio.powerSurge(this.level.genPos);
         this.audio.alarm({ x: 0, y: 2.5, z: -7 });
-        this.objective = 'Güvenlik noktasına dön ve depoya geç';
-        this.hud.toast('Jeneratör aktif! Güvenlik kapısının kilidi açıldı.', 4.2);
+        if (this.level instanceof Level) {
+          this.objective = getShortObjective(this.level.campaign);
+          if (this.level.terminalUsed) {
+            this.hud.toast('Jeneratör aktif! Güvenlik kapısının kilidi açıldı.', 4.2);
+          } else {
+            this.hud.toast('Jeneratör aktif! Depo kapısını açmak için güvenlik terminalinden geçiş izni ver.', 4.4);
+          }
+        } else {
+          this.objective = 'Güvenlik noktasına dön ve depoya geç';
+          this.hud.toast('Jeneratör aktif! Güvenlik kapısının kilidi açıldı.', 4.2);
+        }
       },
       onLampOn: (pos) => this.audio.lampOn(pos),
       onAmmoPickup: (amount) => {
@@ -352,8 +370,8 @@ export class Game {
       onResearchLogRead: () => {
         this.audio.beep(true);
         this.hud.toast(
-          'KAYIT 07-B: Krio-kapsül 04 soğutma arızası sonrası biyolojik etken havalandırmaya karıştı. Dr. Arslan acil karantinayı başlattı.',
-          6.0,
+          'KAYIT 07-B — SIZINTI RAPORU\nKrio-kapsül 04 soğutma arızası sonrası biyolojik etken havalandırmaya karıştı.\nDr. Arslan acil karantinayı başlattı; tahliye sistemi enfekteleri hatalı etiketliyor.',
+          7.0,
         );
       },
       onElevatorCalled: () => {
@@ -376,6 +394,9 @@ export class Game {
           this.objective = 'Sessiz bakım yolundan yağmurlu tahliye rampasına çık';
           this.hud.toast('Bakım geçidi sessizce açıldı — alarm tetiklenmedi.', 3.6);
         }
+      },
+      onStartEvacCinematic: () => {
+        this.startEvacCinematic();
       },
       onCheckpointReached: (cpId) => {
         this.saveCurrentCheckpoint(cpId);
@@ -642,7 +663,11 @@ export class Game {
         inf.root.rotation.y = es.yaw;
       }
     }
-    this.player.reset(cp.player.x, cp.player.z, cp.player.yaw, this.settings.fov);
+    const safePos =
+      this.level instanceof Level
+        ? this.level.clampPlayerToWalkable(cp.player.x, cp.player.z)
+        : { x: cp.player.x, z: cp.player.z };
+    this.player.reset(safePos.x, safePos.z, cp.player.yaw, this.settings.fov);
     this.player.hp = cp.player.hp;
     this.player.armor = cp.player.armor;
     this.player.stamina = cp.player.stamina;
@@ -776,6 +801,8 @@ export class Game {
   }
 
   startGame(arena = false): void {
+    this.cinT = 0;
+    this.cinFinished = false;
     this.mode = 'playing';
     this.lockWanted = true;
     this.lockRequestedAt = performance.now();
@@ -866,6 +893,8 @@ export class Game {
   }
 
   restartGame(): void {
+    this.cinT = 0;
+    this.cinFinished = false;
     this.mode = 'playing';
     this.lockWanted = true;
     this.lockRequestedAt = performance.now();
@@ -887,6 +916,8 @@ export class Game {
   }
 
   goToMenu(): void {
+    this.cinT = 0;
+    this.cinFinished = false;
     this.audio.stopAmbient();
     this.buildWorld(false);
     this.clearPendingShot();
@@ -897,10 +928,48 @@ export class Game {
     this.lockRequestedAt = 0;
     this.input.unlock();
     this.hud.setMode('menu');
+    this.syncCheckpointButtons();
+  }
+
+  private startEvacCinematic(): void {
+    if (this.mode === 'cinematic' || this.cinFinished || !(this.level instanceof Level)) return;
+    this.mode = 'cinematic';
+    this.cinT = 0;
+    this.cinFinished = false;
+    this.cinSummary = getEndingSummary(this.level.campaign);
+    this.lockWanted = false;
+    this.lockRequestedAt = 0;
+    this.clearPendingShot();
+    this.input.clearAll();
+    this.input.unlock();
+    this.weaponView.root.visible = false;
+    this.weaponView.setLightsActive(false);
+    this.flashlight.intensity = 0;
+    this.minimap.setVisible(false);
+    this.audio.evacEngine();
+    this.hud.setMode('cinematic');
+    this.hud.updateCinematic(0, 0, this.cinSummary, true);
+  }
+
+  private finishEvacCinematic(): void {
+    if (this.cinFinished) return;
+    this.cinFinished = true;
+    if (this.level instanceof Level) {
+      this.level.campaign.evacBoarded = true;
+    }
+    if (this.isPlaytest) this.playtest.recordVictory();
+    if (this.settings.bestTime === null || this.elapsed < this.settings.bestTime) {
+      this.settings.bestTime = this.elapsed;
+      saveSettings(this.settings);
+    }
+    // Bitmiş sinematiğe "Devam Et" ile geri dönülmesini önle
+    clearCheckpoint(undefined, this.checkpointKey());
+    this.goToMenu();
   }
 
   private fireShot(): void {
     if (this.isPlaytest) this.playtest.recordAmmoSpent(1);
+    if (this.level instanceof Level) this.level.alertEnemiesNoise(this.player.x, this.player.z, 18.0);
     const weapon = this.weapons.active;
     const spec = weapon.spec;
     // İsabet yönü kamera geri tepmesiyle birebir eşleşir
@@ -1060,10 +1129,11 @@ export class Game {
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-4) return false;
 
-    // Kamera yönü kontrolü: arkamdaki veya yan taraftaki nesneler seçilmez (~47° koni)
+    // Kamera yönü kontrolü: arkamdaki veya yan taraftaki nesneler seçilmez
     const fwd = this.player.getForward(new THREE.Vector3());
     const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / len;
-    if (dot < 0.68) return false;
+    const minDot = d < 0.9 ? 0.55 : 0.72;
+    if (dot < minDot) return false;
 
     // Görüş hattı kontrolü: duvar, kapı, cam veya başka bir prop arkasındaki hedef seçilmez
     if (len > 0.45) {
@@ -1095,8 +1165,8 @@ export class Game {
       const len = Math.hypot(dx, dy, dz) || 1;
       const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / len;
       const d = Math.hypot(dx, dz);
-      // Öncelik nişan açısına, ikincil ağırlık yakınlığa verilir
-      const score = (1 - dot) * 2.2 + d * 0.35;
+      // Öncelik kesin bakış açısına, ikincil ağırlık mesafeye verilir
+      const score = (1 - dot) * 4.2 + d * 0.22;
       if (score < bestScore) {
         best = it;
         bestScore = score;
@@ -1142,7 +1212,12 @@ export class Game {
       this.level.world,
       this.settings.fov,
       {
-        onFootstep: (run, crouch) => this.audio.footstep(run, crouch),
+        onFootstep: (run, crouch) => {
+          this.audio.footstep(run, crouch);
+          if (run && this.level instanceof Level) {
+            this.level.alertEnemiesNoise(this.player.x, this.player.z, 8.5);
+          }
+        },
         onLand: () => this.audio.land(),
         onJump: () => this.audio.jump(),
         onFlashlightToggle: () => this.audio.beep(this.player.flashlightOn),
@@ -1171,7 +1246,11 @@ export class Game {
         this.displayedInteractable = this.findNearestInteractable();
       } else if (this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6) {
         this.audio.denied();
-        this.hud.toast('Kapı kilitli! Önce jeneratörü çalıştır.', 2.6);
+        if (this.level instanceof Level && this.level.powerOn && !this.level.terminalUsed) {
+          this.hud.toast('Kapı kilitli! Güvenlik terminalinden depo geçişine izin ver.', 2.8);
+        } else {
+          this.hud.toast('Kapı kilitli! Önce jeneratörü çalıştır.', 2.6);
+        }
       }
     }
 
@@ -1257,7 +1336,8 @@ export class Game {
     this.audio.setListener({ x: this.player.x, y: this.player.eyeY, z: this.player.z }, fwd);
     this.audio.tick(dt, { x: this.player.x, y: this.player.eyeY, z: this.player.z }, this.player.hp / this.player.maxHp);
 
-    if (this.player.alive && this.level.inExitZone(this.player.x, this.player.z)) {
+      // Zaten sinematikteyken hasar/ölüm/pause tetiklenmesin
+      if (this.mode === 'playing' && this.player.alive && this.level.inExitZone(this.player.x, this.player.z)) {
       if (this.isPlaytest) this.playtest.recordVictory();
       this.mode = 'victory';
       this.lockWanted = false;
@@ -1288,13 +1368,13 @@ export class Game {
     this.raf = requestAnimationFrame((t) => this.loop(t));
 
     // FPS sınırı: atlanan karelerde input temizlenmez, hareket/ateş hızı değişmez
-    if (this.settings.fpsLimit > 0) {
-      if (this.nextFrameDueMs === 0) this.nextFrameDueMs = ts;
-      if (ts < this.nextFrameDueMs - 0.35) return;
-      const interval = 1000 / this.settings.fpsLimit;
-      this.nextFrameDueMs = Math.max(ts - interval, this.nextFrameDueMs + interval);
-      if (ts - this.nextFrameDueMs > 100) this.nextFrameDueMs = ts;
+    if (ts < this.nextFrameDueMs - 0.35) return;
+    const interval = 1000 / this.settings.fpsLimit;
+    // Uzun bir duraklamadan sonra kaçan kareleri peş peşe çizme.
+    if (this.nextFrameDueMs === 0 || ts - this.nextFrameDueMs >= interval) {
+      this.nextFrameDueMs = ts;
     }
+    this.nextFrameDueMs += interval;
 
     const rawDt = (ts - this.lastTs) / 1000;
     this.lastTs = ts;
@@ -1435,6 +1515,45 @@ export class Game {
       this.camera.lookAt(-0.4, 1.35, -7.2);
       this.level.update(dt, this.time, []);
       this.level.infected.forEach((inf) => inf.update(dt, this.makeWorldCtx(), this.level.infected));
+    } else if (this.mode === 'cinematic' && this.level instanceof Level) {
+      if (this.input.hit('Space')) {
+        this.finishEvacCinematic();
+        this.input.endFrame();
+        return;
+      }
+      this.cinT += dt;
+      const t = this.cinT;
+      this.level.updateEvacCinematic(t, dt);
+      const vp = this.level.getEvacVehiclePos(this.cinVec);
+      if (t < 2.0) {
+        const u = Math.min(1, t / 2.0);
+        this.camera.position.set(
+          THREE.MathUtils.lerp(0.2, -0.9, u),
+          THREE.MathUtils.lerp(1.55, 1.85, u),
+          THREE.MathUtils.lerp(-53.2, -52.2, u),
+        );
+        this.camera.lookAt(vp.x, 1.35, vp.z);
+      } else if (t < 5.0) {
+        const u = Math.min(1, (t - 2.0) / 3.0);
+        const e = u * u * (3 - 2 * u);
+        this.camera.position.set(
+          THREE.MathUtils.lerp(-0.9, -0.4, e),
+          THREE.MathUtils.lerp(1.85, 2.38, e),
+          THREE.MathUtils.lerp(-52.2, -50.2, e),
+        );
+        this.camera.lookAt(vp.x + 1.0, 1.35, vp.z);
+      } else {
+        this.camera.position.set(0.2, 2.48, -50.4);
+        this.camera.lookAt(vp.x + 0.8, 1.35, vp.z);
+      }
+      const fade = t < 8.8 ? 0 : Math.min(1, (t - 8.8) / 1.4);
+      const cardOp = t < 9.5 ? 0 : Math.min(1, (t - 9.5) / 0.9);
+      this.hud.updateCinematic(fade, cardOp, this.cinSummary, t < 11.2);
+      if (t >= 12.2) {
+        this.finishEvacCinematic();
+        this.input.endFrame();
+        return;
+      }
     } else if (this.mode === 'playing') {
       this.weaponView.root.visible = true;
       this.weaponView.setLightsActive(true);
@@ -1488,7 +1607,9 @@ export class Game {
       const near = this.findNearestInteractable();
       this.displayedInteractable = near;
       const lockedPrompt = !near && this.level.securityDoor.locked && Math.hypot(this.player.x - 3.5, this.player.z + 4.0) < 2.6
-        ? '[Kilitli] Güvenlik Kapısı — Güç Gerekli'
+        ? (this.level instanceof Level && this.level.powerOn && !this.level.terminalUsed
+          ? '[Kilitli] Güvenlik Kapısı — Terminal Onayı Gerekli'
+          : '[Kilitli] Güvenlik Kapısı — Güç Gerekli')
         : null;
       const active = this.weapons.active;
       this.minimap.update(dt, this.player.x, this.player.z, this.player.yaw, !this.isLookdev);

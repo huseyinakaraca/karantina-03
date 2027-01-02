@@ -12,10 +12,14 @@ export interface DoorOptions {
   lampSide?: 'left' | 'right';
   /** Lambanın bakacağı duvar yüzü (+1 veya -1). */
   lampFace?: 1 | -1;
+  /** Özel lamba Y yüksekliği (varsayılan: height + 0.22). */
+  lampY?: number;
   /** Güç yoksa ve yedek besleme yoksa lamba sönük kalır. */
   powered?: boolean;
   /** Özel merkezi durum göstergesi kullanılan kapılarda varsayılan yan lambayı gizler. */
   hideLamp?: boolean;
+  /** Yatay orta takviye kirişinin yerel Y yüksekliği (varsayılan: 0.02). */
+  midBarY?: number;
 }
 
 /** Yukarı kayan kapı. Çarpışma kutusu yeterince açıldığında devre dışı kalır. */
@@ -24,6 +28,7 @@ export class Door {
   target = 0;
   locked: boolean;
   powered: boolean;
+  awaitingApproval = false;
   readonly auto: boolean;
   readonly group = new THREE.Group();
   readonly panel: THREE.Mesh;
@@ -40,7 +45,7 @@ export class Door {
     this.locked = opts.locked;
     this.powered = opts.powered ?? true;
     this.auto = opts.auto;
-    const t = 0.12, { width: w, height: h } = opts;
+    const t = 0.10, { width: w, height: h } = opts;
     const sx = opts.normal === 'x' ? t : w, sz = opts.normal === 'x' ? w : t;
 
     // Tek parça endüstriyel çelik bakım kapısı (dolap kapağı tekrarını önler)
@@ -53,15 +58,24 @@ export class Door {
     this.baseY = h / 2 + 0.005;
     this.panel.position.set(opts.cx, this.baseY, opts.cz);
 
-    // Alt tehlike şeridi (kenarlardan 0.5 cm içeride — kasa ve zeminle Z-fighting yapmaz)
-    const hzW = opts.normal === 'x' ? t + 0.012 : Math.max(0.1, w - 0.012);
-    const hzD = opts.normal === 'x' ? Math.max(0.1, w - 0.012) : t + 0.012;
-    const hz = new THREE.Mesh(new THREE.BoxGeometry(hzW, 0.27, hzD), hazardMat);
-    hz.position.y = -h / 2 + 0.145; this.panel.add(hz);
+    // Alt tehlike şeridi: ön ve arka yüzde iki ayrı ince plaka (kanat kenarları ve kasa ile sıfır Z-fighting)
+    const hzW = Math.max(0.1, w - 0.04);
+    const hzGeo = new THREE.PlaneGeometry(hzW, 0.24);
+    for (const faceSign of [-1, 1]) {
+      const hz = new THREE.Mesh(hzGeo, hazardMat);
+      if (opts.normal === 'x') {
+        hz.position.set(faceSign * (t / 2 + 0.004), -h / 2 + 0.155, 0);
+        hz.rotation.y = faceSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      } else {
+        hz.position.set(0, -h / 2 + 0.155, faceSign * (t / 2 + 0.004));
+        hz.rotation.y = faceSign > 0 ? 0 : Math.PI;
+      }
+      this.panel.add(hz);
+    }
 
     // Yatay takviye kirişi + iki dikey kenar çıtası + kol (tümü panel ile birlikte hareket eder)
     const bar = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.036 : w * 0.88, 0.09, opts.normal === 'x' ? w * 0.88 : t + 0.036), this.trimMat);
-    bar.position.y = 0.02; this.panel.add(bar);
+    bar.position.y = opts.midBarY ?? 0.02; this.panel.add(bar);
     const topRib = new THREE.Mesh(new THREE.BoxGeometry(opts.normal === 'x' ? t + 0.024 : w * 0.92, 0.06, opts.normal === 'x' ? w * 0.92 : t + 0.024), this.trimMat);
     topRib.position.y = h / 2 - 0.18; this.panel.add(topRib);
     for (const side of [-1, 1]) {
@@ -79,19 +93,20 @@ export class Door {
     }
     this.group.add(this.panel);
 
-    // Duvara entegre çelik çerçeve (fd=0.30 ile duvardan net taşma, üst kiriş ile dikmeler çakışmaz)
+    // Duvara entegre çelik çerçeve (üst kiriş ve dikmeler köşelerde ve duvarda eş-düzlem çakışmaz)
     const fw = 0.13, fd = 0.30;
     const mkF = (x: number, y: number, z: number, a: number, b: number, c: number) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(a, b, c), frameMat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; this.group.add(m);
     };
+    const jambH = Math.max(0.2, h - 0.006);
     if (opts.normal === 'x') {
-      mkF(opts.cx, h + fw / 2 + 0.008, opts.cz, fd + 0.016, fw, w + fw * 2 + 0.016);
-      mkF(opts.cx, h / 2, opts.cz - w / 2 - fw / 2, fd, h, fw);
-      mkF(opts.cx, h / 2, opts.cz + w / 2 + fw / 2, fd, h, fw);
+      mkF(opts.cx, h + fw / 2 + 0.008, opts.cz, fd + 0.024, fw, w + fw * 2 + 0.016);
+      mkF(opts.cx, jambH / 2, opts.cz - w / 2 - fw / 2 - 0.006, fd, jambH, fw);
+      mkF(opts.cx, jambH / 2, opts.cz + w / 2 + fw / 2 + 0.006, fd, jambH, fw);
     } else {
-      mkF(opts.cx, h + fw / 2 + 0.008, opts.cz, w + fw * 2 + 0.016, fw, fd + 0.016);
-      mkF(opts.cx - w / 2 - fw / 2, h / 2, opts.cz, fw, h, fd);
-      mkF(opts.cx + w / 2 + fw / 2, h / 2, opts.cz, fw, h, fd);
+      mkF(opts.cx, h + fw / 2 + 0.008, opts.cz, w + fw * 2 + 0.016, fw, fd + 0.024);
+      mkF(opts.cx - w / 2 - fw / 2 - 0.006, jambH / 2, opts.cz, fw, jambH, fd);
+      mkF(opts.cx + w / 2 + fw / 2 + 0.006, jambH / 2, opts.cz, fw, jambH, fd);
     }
 
     // Duvara sıfır sabitlenmiş metal kasalı, buzlu camlı endüstriyel durum lambası (+ duvara hafif yansıma)
@@ -134,13 +149,14 @@ export class Door {
     lampGroup.add(halo, housing, bezel, this.lamp);
     const sideSign = opts.lampSide === 'left' ? -1 : 1;
     const faceSign = opts.lampFace ?? 1;
+    const ly = opts.lampY ?? h + 0.22;
     if (opts.normal === 'x') {
       const zOff = (w / 2 + fw + 0.16) * (faceSign > 0 ? -sideSign : sideSign);
-      lampGroup.position.set(opts.cx + faceSign * 0.155, h + 0.22, opts.cz + zOff);
+      lampGroup.position.set(opts.cx + faceSign * 0.155, ly, opts.cz + zOff);
       lampGroup.rotation.y = faceSign > 0 ? Math.PI / 2 : -Math.PI / 2;
     } else {
       const xOff = (w / 2 + fw + 0.16) * (faceSign > 0 ? sideSign : -sideSign);
-      lampGroup.position.set(opts.cx + xOff, h + 0.22, opts.cz + faceSign * 0.155);
+      lampGroup.position.set(opts.cx + xOff, ly, opts.cz + faceSign * 0.155);
       lampGroup.rotation.y = faceSign > 0 ? 0 : Math.PI;
     }
     if (!opts.hideLamp) this.group.add(lampGroup);
@@ -154,7 +170,9 @@ export class Door {
       this.lampGlowMat.opacity = 0;
       return;
     }
-    const c = this.locked ? 0xff2a18 : 0x28ff78;
+    const c = this.locked
+      ? (this.awaitingApproval ? 0xffb824 : 0xff2a18)
+      : 0x28ff78;
     this.lampMat.emissive.setHex(c);
     this.lampMat.emissiveIntensity = 2.0;
     this.lampGlowMat.color.setHex(c);
@@ -162,6 +180,7 @@ export class Door {
   }
 
   setPowered(v: boolean): void { this.powered = v; this.updateLamp(); }
+  setAwaitingApproval(v: boolean): void { this.awaitingApproval = v; this.updateLamp(); }
   setLocked(v: boolean): void { this.locked = v; if (v) this.target = 0; this.updateLamp(); }
   command(open: boolean): void {
     if (this.locked && open) return;
@@ -189,7 +208,7 @@ export class Door {
     const speed = 1.4;
     if (this.open < this.target) this.open = Math.min(this.target, this.open + dt * speed);
     else if (this.open > this.target) this.open = Math.max(this.target, this.open - dt * speed);
-    this.panel.position.y = this.baseY + this.open * (this.opts.height - 0.05);
+    this.panel.position.y = this.baseY + this.open * (this.opts.height + 0.06);
     this.collider.enabled = this.open < 0.85;
   }
 }

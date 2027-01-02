@@ -2,16 +2,32 @@ import type { CollisionWorld, ColliderTag } from './Colliders';
 
 export interface Vec2 { x: number; z: number }
 
-/** Izgara tabanlı yol bulma (A*). Çarpışma kutularından, yarıçap şişirilerek türetilir. */
+/** Izgara tabanlı yol bulma (A*): sıfır bellek tahsisli ikili min-heap + zaman damgalı tamponlar. */
 export class NavGrid {
   readonly w: number;
   readonly h: number;
   readonly blocked: Uint8Array;
+  private readonly gScore: Float32Array;
+  private readonly fScore: Float32Array;
+  private readonly came: Int32Array;
+  private readonly seenStamp: Uint32Array;
+  private readonly closedStamp: Uint32Array;
+  private readonly heap: Int32Array;
+  private readonly heapPos: Int32Array;
+  private searchStamp = 1;
 
   constructor(world: CollisionWorld, public minX: number, public minZ: number, maxX: number, maxZ: number, public cell = 0.4, radius = 0.42, ignore: ColliderTag[] = ['door']) {
     this.w = Math.ceil((maxX - minX) / cell);
     this.h = Math.ceil((maxZ - minZ) / cell);
-    this.blocked = new Uint8Array(this.w * this.h);
+    const n = this.w * this.h;
+    this.blocked = new Uint8Array(n);
+    this.gScore = new Float32Array(n);
+    this.fScore = new Float32Array(n);
+    this.came = new Int32Array(n);
+    this.seenStamp = new Uint32Array(n);
+    this.closedStamp = new Uint32Array(n);
+    this.heap = new Int32Array(n);
+    this.heapPos = new Int32Array(n);
     for (const c of world.colliders) {
       if (ignore.includes(c.tag)) continue;
       if (c.maxY < 0.4 || c.minY > 1.6) continue;
@@ -60,40 +76,102 @@ export class NavGrid {
     return true;
   }
 
-  findPath(from: Vec2, to: Vec2): Vec2[] | null {
+  findPath(from: Vec2, to: Vec2, maxExpansions = 2500): Vec2[] | null {
     const [sx0, sz0] = this.toCell(from.x, from.z);
     const [gx0, gz0] = this.toCell(to.x, to.z);
     const s = this.nearestFree(sx0, sz0), g = this.nearestFree(gx0, gz0);
     if (!s || !g) return null;
-    const W = this.w, N = this.w * this.h;
-    const gScore = new Float32Array(N).fill(Infinity);
-    const came = new Int32Array(N).fill(-1);
-    const closed = new Uint8Array(N);
-    const open: number[] = [];
-    const f = new Float32Array(N).fill(Infinity);
+    const W = this.w, N = W * this.h;
+    if (this.searchStamp >= 0xfffffff0) {
+      this.seenStamp.fill(0);
+      this.closedStamp.fill(0);
+      this.searchStamp = 1;
+    }
+    const stamp = ++this.searchStamp;
+    const gScore = this.gScore, fScore = this.fScore, came = this.came;
+    const seen = this.seenStamp, closed = this.closedStamp;
+    const heap = this.heap, heapPos = this.heapPos;
+    let heapLen = 0;
+
+    const swap = (a: number, b: number) => {
+      const na = heap[a], nb = heap[b];
+      heap[a] = nb; heap[b] = na;
+      heapPos[nb] = a; heapPos[na] = b;
+    };
+    const siftUp = (i: number) => {
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (fScore[heap[i]] >= fScore[heap[p]]) break;
+        swap(i, p);
+        i = p;
+      }
+    };
+    const siftDown = (i: number) => {
+      for (;;) {
+        const l = (i << 1) + 1, r = l + 1;
+        let m = i;
+        if (l < heapLen && fScore[heap[l]] < fScore[heap[m]]) m = l;
+        if (r < heapLen && fScore[heap[r]] < fScore[heap[m]]) m = r;
+        if (m === i) break;
+        swap(i, m);
+        i = m;
+      }
+    };
+    const push = (node: number) => {
+      heap[heapLen] = node;
+      heapPos[node] = heapLen;
+      siftUp(heapLen++);
+    };
+    const pop = (): number => {
+      const top = heap[0];
+      heapPos[top] = -1;
+      heapLen--;
+      if (heapLen > 0) {
+        const last = heap[heapLen];
+        heap[0] = last;
+        heapPos[last] = 0;
+        siftDown(0);
+      }
+      return top;
+    };
+
     const si = s[1] * W + s[0], gi = g[1] * W + g[0];
-    gScore[si] = 0; f[si] = this.hCost(s[0], s[1], g[0], g[1]); open.push(si);
+    seen[si] = stamp;
+    gScore[si] = 0;
+    fScore[si] = this.hCost(s[0], s[1], g[0], g[1]);
+    came[si] = -1;
+    push(si);
+
     const nb = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
     let found = false;
-    while (open.length) {
-      let bi = 0;
-      for (let i = 1; i < open.length; i++) if (f[open[i]] < f[open[bi]]) bi = i;
-      const cur = open[bi]; open[bi] = open[open.length - 1]; open.pop();
+    let expansions = 0;
+    while (heapLen > 0 && expansions < maxExpansions) {
+      const cur = pop();
       if (cur === gi) { found = true; break; }
-      if (closed[cur]) continue;
-      closed[cur] = 1;
+      closed[cur] = stamp;
+      expansions++;
       const cx = cur % W, cz = (cur / W) | 0;
-      for (const [dx, dz] of nb) {
+      const baseG = gScore[cur];
+      for (let k = 0; k < 8; k++) {
+        const dx = nb[k][0], dz = nb[k][1];
         const nx = cx + dx, nz = cz + dz;
         if (this.isBlocked(nx, nz)) continue;
         if (dx !== 0 && dz !== 0 && (this.isBlocked(cx + dx, cz) || this.isBlocked(cx, cz + dz))) continue;
         const ni = nz * W + nx;
-        if (closed[ni]) continue;
-        const ng = gScore[cur] + (dx !== 0 && dz !== 0 ? 1.4142 : 1);
-        if (ng < gScore[ni]) {
-          gScore[ni] = ng; came[ni] = cur;
-          f[ni] = ng + this.hCost(nx, nz, g[0], g[1]);
-          open.push(ni);
+        if (ni >= N || closed[ni] === stamp) continue;
+        const ng = baseG + (dx !== 0 && dz !== 0 ? 1.4142 : 1);
+        if (seen[ni] !== stamp) {
+          seen[ni] = stamp;
+          gScore[ni] = ng;
+          came[ni] = cur;
+          fScore[ni] = ng + this.hCost(nx, nz, g[0], g[1]);
+          push(ni);
+        } else if (ng < gScore[ni]) {
+          gScore[ni] = ng;
+          came[ni] = cur;
+          fScore[ni] = ng + this.hCost(nx, nz, g[0], g[1]);
+          const pos = heapPos[ni];
+          if (pos >= 0) siftUp(pos);
         }
       }
     }

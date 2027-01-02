@@ -54,7 +54,10 @@ describe('Save', () => {
 
     const bad = sanitizeSettings({ renderScale: 999, fpsLimit: 75, brightness: 10, cameraShake: -20 });
     expect(bad.renderScale).toBe(125);
-    expect(bad.fpsLimit).toBe(0);
+    expect(bad.fpsLimit).toBe(90);
+    for (const fpsLimit of [0, 120, 144]) {
+      expect(sanitizeSettings({ fpsLimit }).fpsLimit).toBe(90);
+    }
     expect(bad.brightness).toBe(70);
     expect(bad.cameraShake).toBe(0);
   });
@@ -144,6 +147,10 @@ describe('Save', () => {
         quietDoorOpened: false,
         usedInteractables: ['terminal', 'spare_fuse', 'freight_panel'],
         campaign: {
+          raf04Opened: true,
+          westReinforcementsWoken: true,
+          evacRadioCalled: false,
+          evacBoarded: false,
           terminalUsed: true,
           starterAmmoPicked: true,
           circuitMode: 'both',
@@ -179,6 +186,7 @@ describe('Save', () => {
     expect(cp?.world.campaign?.dataChoice).toBe('broadcast');
     expect(cp?.world.campaign?.targetPersonnelIdx).toBe(3);
     expect(cp?.world.campaign?.pressureStabilized).toBe(true);
+    expect(cp?.world.campaign?.raf04Opened).toBe(true);
     expect(cp?.world.campaign?.logsFound).toHaveLength(3);
   });
 });

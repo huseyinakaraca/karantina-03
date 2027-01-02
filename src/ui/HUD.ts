@@ -9,7 +9,7 @@ import {
 } from '../save/Save';
 import { DataCenterChoice, PERSONNEL_POOL, PersonnelMatch } from '../core/Campaign';
 
-export type ScreenMode = 'loading' | 'menu' | 'playing' | 'paused' | 'terminal' | 'dead' | 'victory';
+export type ScreenMode = 'loading' | 'menu' | 'playing' | 'paused' | 'terminal' | 'dead' | 'victory' | 'cinematic';
 
 export interface HudState {
   hp: number;
@@ -86,6 +86,11 @@ export class HUD {
   private controlsEl!: HTMLElement;
   private deadEl!: HTMLElement;
   private victoryEl!: HTMLElement;
+  private cinEl!: HTMLElement;
+  private cinFadeEl!: HTMLElement;
+  private cinCardEl!: HTMLElement;
+  private cinDescEl!: HTMLElement;
+  private cinSkipEl!: HTMLElement;
   private terminalEl!: HTMLElement;
   private termStepEl!: HTMLElement;
   private termRecordsEl!: HTMLElement;
@@ -236,11 +241,8 @@ export class HUD {
                   <option value="30">30 FPS</option>
                   <option value="60">60 FPS</option>
                   <option value="90">90 FPS</option>
-                  <option value="120">120 FPS</option>
-                  <option value="144">144 FPS</option>
-                  <option value="0">Sınırsız (Monitör VSync)</option>
                 </select>
-                <span class="val" id="val-fps">Sınırsız</span>
+                <span class="val" id="val-fps">90 FPS</span>
               </div>
               <div class="setting-note">Tarayıcı üst sınırı monitör yenileme hızına (VSync) bağlıdır; hareket ve ateş hızı FPS’ten bağımsızdır.</div>
               <div class="setting-row">
@@ -404,6 +406,16 @@ export class HUD {
           </div>
         </div>
       </div>
+
+      <div class="overlay" id="scr-cinematic" style="background:transparent;pointer-events:none">
+        <div id="cin-fade" style="position:fixed;inset:0;background:#000;opacity:0;pointer-events:none"></div>
+        <div id="cin-card" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;opacity:0;padding:24px;pointer-events:none">
+          <div style="font-size:13px;letter-spacing:0.28em;color:#62f09c;margin-bottom:10px">karantina-03 · TAHLİYE TAMAMLANDI</div>
+          <h1 id="cin-title" style="font-size:clamp(34px,5vw,60px);letter-spacing:0.14em;color:#f2fbf6;margin:0 0 14px;text-shadow:0 4px 28px rgba(0,0,0,0.9)">KURTULDUNUZ</h1>
+          <p id="cin-desc" style="max-width:560px;font-size:16px;line-height:1.55;color:#cbe0d6;margin:0"></p>
+        </div>
+        <div id="cin-skip" style="position:fixed;right:26px;bottom:22px;padding:7px 14px;background:rgba(6,10,12,0.72);border:1px solid rgba(255,255,255,0.28);color:#e4ecef;font-size:13px;letter-spacing:0.08em;border-radius:3px">Boşluk · Atla</div>
+      </div>
     `;
 
     const q = (id: string) => this.root.querySelector<HTMLElement>(id)!;
@@ -444,6 +456,11 @@ export class HUD {
     this.controlsEl = q('#scr-controls');
     this.deadEl = q('#scr-dead');
     this.victoryEl = q('#scr-victory');
+    this.cinEl = q('#scr-cinematic');
+    this.cinFadeEl = q('#cin-fade');
+    this.cinCardEl = q('#cin-card');
+    this.cinDescEl = q('#cin-desc');
+    this.cinSkipEl = q('#cin-skip');
     this.terminalEl = q('#scr-terminal');
     this.termStepEl = q('#term-step');
     this.termRecordsEl = q('#term-records');
@@ -539,7 +556,7 @@ export class HUD {
       scale.value = String(d.renderScale);
       updateResReadout(d.renderScale);
       fpsSel.value = String(d.fpsLimit);
-      q('#val-fps').textContent = d.fpsLimit === 0 ? 'Sınırsız' : `${d.fpsLimit} FPS`;
+      q('#val-fps').textContent = `${d.fpsLimit} FPS`;
       shSel.value = d.shadowQuality;
       q('#val-shadow-q').textContent = labelQ(d.shadowQuality);
       effSel.value = d.effectsQuality;
@@ -657,7 +674,7 @@ export class HUD {
   }
 
   private hideAllOverlays(): void {
-    [this.loadingEl, this.menuEl, this.pauseEl, this.terminalEl, this.settingsEl, this.controlsEl, this.deadEl, this.victoryEl].forEach((el) => el.classList.remove('active'));
+    [this.loadingEl, this.menuEl, this.pauseEl, this.terminalEl, this.settingsEl, this.controlsEl, this.deadEl, this.victoryEl, this.cinEl].forEach((el) => el.classList.remove('active'));
   }
 
   setLoadingStage(text: string): void {
@@ -696,6 +713,19 @@ export class HUD {
     else if (mode === 'terminal') this.terminalEl.classList.add('active');
     else if (mode === 'dead') this.deadEl.classList.add('active');
     else if (mode === 'victory') this.victoryEl.classList.add('active');
+    else if (mode === 'cinematic') {
+      this.toastEl.classList.remove('show');
+      this.interactEl.classList.remove('show');
+      this.toastTimer = 0;
+      this.cinEl.classList.add('active');
+    }
+  }
+
+  updateCinematic(fade: number, cardOpacity: number, desc: string, showSkip: boolean): void {
+    this.cinFadeEl.style.opacity = String(Math.max(0, Math.min(1, fade)));
+    this.cinCardEl.style.opacity = String(Math.max(0, Math.min(1, cardOpacity)));
+    this.cinDescEl.textContent = desc;
+    this.cinSkipEl.style.display = showSkip ? '' : 'none';
   }
 
   openDataCenterTerminal(target: PersonnelMatch, currentChoice: DataCenterChoice): void {

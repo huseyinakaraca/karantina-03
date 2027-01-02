@@ -36,11 +36,13 @@ export interface CampaignState {
   valveA: number; // 0..3 (her adım +20 kPa)
   valveB: number; // 0..3 (her adım -10 kPa) -> hedef net: 40 + A*20 - B*10 = 60 kPa (örn. A=2, B=2 veya A=1, B=0)
   pressureStabilized: boolean;
+  raf04Opened: boolean;
   logRead: boolean;
   elevatorCalled: boolean;
   // Bölüm 5: Batı Bakım Katı (su basmış elektrik bölümü + kestirme)
   waterDrained: boolean;
   westPowerCut: boolean;
+  westReinforcementsWoken: boolean;
   shortcutOpened: boolean;
   // Bölüm 6: Veri Merkezi (personel eşleştirme + final seçimi)
   targetPersonnelIdx: number;
@@ -53,6 +55,8 @@ export interface CampaignState {
   loadingDoorOpened: boolean;
   quietDoorOpened: boolean;
   evacRoute: EvacRoute;
+  evacRadioCalled: boolean;
+  evacBoarded: boolean;
   // İstatistik
   logsFound: string[];
 }
@@ -74,10 +78,12 @@ export function createInitialCampaignState(seedIdx?: number): CampaignState {
     valveA: 0,
     valveB: 2, // Başlangıç basıncı: 40 + 0 - 20 = 20 kPa (Düşük! Hedef: 60 kPa)
     pressureStabilized: false,
+    raf04Opened: false,
     logRead: false,
     elevatorCalled: false,
     waterDrained: false,
     westPowerCut: false,
+    westReinforcementsWoken: false,
     shortcutOpened: false,
     targetPersonnelIdx: idx,
     dataCenterUnlocked: false,
@@ -87,6 +93,8 @@ export function createInitialCampaignState(seedIdx?: number): CampaignState {
     loadingDoorOpened: false,
     quietDoorOpened: false,
     evacRoute: 'quiet',
+    evacRadioCalled: false,
+    evacBoarded: false,
     logsFound: [],
   };
 }
@@ -111,16 +119,36 @@ export function getTargetPersonnel(s: Pick<CampaignState, 'targetPersonnelIdx'>)
   return PERSONNEL_POOL[i];
 }
 
-/** Oyuncunun zaferi tetiklemesi için zorunlu görev koşulları (erken zaferi kesin olarak engeller). */
+export interface MissingMission {
+  id: string;
+  label: string;
+  location: string;
+}
+
+/**
+ * Zorunlu ana görevler (sessiz çıkış kilidi ve tahliye durum özeti tek kaynaktan beslenir).
+ * İsteğe bağlı kayıtlar, tüm silahlar, tüm zombiler veya hem pompa hem kesici zorunlu değildir.
+ */
+export function getMissingMandatoryMissions(s: CampaignState): MissingMission[] {
+  const out: MissingMission[] = [];
+  if (!s.powerOn) out.push({ id: 'power', label: 'Gücü aç', location: 'Jeneratör Odası' });
+  if (!s.terminalUsed) out.push({ id: 'terminal', label: 'Depo geçiş izni ver', location: 'Güvenlik Noktası' });
+  if (!s.freightRerouted) out.push({ id: 'freight', label: 'Sıkışan yükü yönlendir', location: 'Yükleme Deposu' });
+  if (!s.pressureStabilized) out.push({ id: 'pressure', label: 'Havalandırmayı 60 kPa yap', location: 'Laboratuvar' });
+  if (!s.elevatorCalled) out.push({ id: 'elevator', label: 'Çıkış terminalini onayla', location: 'Laboratuvar' });
+  if (!isWestHazardCleared(s)) out.push({ id: 'west_hazard', label: 'Elektrikli suyu gider (pompa veya kesici)', location: 'Batı Bakım' });
+  if (s.dataChoice === null) out.push({ id: 'data_choice', label: 'Tahliye yetkisini doğrula', location: 'Veri Merkezi' });
+  return out;
+}
+
+/** Sessiz bakım yolu yalnızca tüm zorunlu ana görevler tamamlandığında açılabilir. */
+export function canOpenQuietExit(s: CampaignState): boolean {
+  return getMissingMandatoryMissions(s).length === 0;
+}
+
+/** Oyuncunun zaferi tetiklemesi için telsiz çağrısı + kurtarma aracına biniş gerekir. */
 export function canTriggerVictory(s: CampaignState): boolean {
-  return (
-    s.powerOn &&
-    s.freightRerouted &&
-    s.pressureStabilized &&
-    s.elevatorCalled &&
-    s.dataChoice !== null &&
-    (s.loadingDoorOpened || s.quietDoorOpened)
-  );
+  return s.evacRadioCalled && s.evacBoarded;
 }
 
 /** Aktif bölüm numarası (1..8). Terminal/başlangıç mühimmatı atlanıp jeneratöre geçildiyse gerçek ilerlemeyi yansıtır. */
@@ -152,6 +180,7 @@ export function getShortObjective(s: CampaignState): string {
     if (!s.fusePicked) return 'Bakım odasından yedek sigortayı bul.';
     return 'Sigortayı jeneratör panosuna tak ve kapı gücünü aç.';
   }
+  if (!s.terminalUsed) return 'Güvenlik terminalinden depo geçişine izin ver.';
   if (!s.freightRerouted) return 'Depoda yük kontrol panelinden sıkışan yükü yönlendir.';
   if (!s.pressureStabilized) return 'Laboratuvarda havalandırma basıncını 60 kPa yap.';
   if (!s.elevatorCalled) return 'Karantina kaydını oku ve tahliye asansörünü çağır.';
@@ -160,10 +189,11 @@ export function getShortObjective(s: CampaignState): string {
   if (s.breachActive && !s.breachCleared && !s.loadingDoorOpened && !s.quietDoorOpened) {
     return 'Sıkışan servis kapısını aç veya kestirmeden tahliyeye ulaş.';
   }
-  if (!s.loadingDoorOpened && !s.quietDoorOpened) {
-    return 'Yükleme kapısını hızla aç veya bakım yolundan sessizce çık.';
+  if (s.loadingDoorOpened || s.quietDoorOpened) {
+    if (!s.evacRadioCalled) return 'Tahliye telsizinden konumunu bildir.';
+    return 'Kurtarma aracına binip tahliyeyi tamamla.';
   }
-  return 'Yağmurlu tahliye rampasından tesisi terk et.';
+  return 'Yükleme kapısını hızla aç veya bakım yolundan sessizce çık.';
 }
 
 /** Final sonuç ekranı için seçime + rotaya özel kısa Türkçe özet. */
@@ -217,34 +247,55 @@ export function sanitizeCampaignState(
   const o = raw as Record<string, unknown>;
   const cm = o.circuitMode;
   const dc = o.dataChoice;
+  const powerOnVal = typeof o.powerOn === 'boolean' ? o.powerOn : base.powerOn;
+  const freightReroutedVal = typeof o.freightRerouted === 'boolean' ? o.freightRerouted : base.freightRerouted;
+  const pressureStabilizedVal = typeof o.pressureStabilized === 'boolean' ? o.pressureStabilized : base.pressureStabilized;
+  const logReadVal = typeof o.logRead === 'boolean' ? o.logRead : base.logRead;
+  const elevatorCalledVal = typeof o.elevatorCalled === 'boolean' ? o.elevatorCalled : base.elevatorCalled;
+  const waterDrainedVal = typeof o.waterDrained === 'boolean' ? o.waterDrained : base.waterDrained;
+  const westPowerCutVal = typeof o.westPowerCut === 'boolean' ? o.westPowerCut : base.westPowerCut;
+  const alreadyPastWarehouse =
+    freightReroutedVal || pressureStabilizedVal || logReadVal || elevatorCalledVal || waterDrainedVal || westPowerCutVal;
+  const terminalUsedVal =
+    (typeof o.terminalUsed === 'boolean' ? o.terminalUsed : base.terminalUsed) || (powerOnVal && alreadyPastWarehouse);
+  const dataChoiceVal: DataCenterChoice = dc === 'broadcast' || dc === 'shutdown' ? dc : base.dataChoice;
+  const legacyAdvanced = dataChoiceVal !== null;
+  const waterDrainedOut = (typeof o.waterDrained === 'boolean' ? o.waterDrained : base.waterDrained) || (legacyAdvanced && !(typeof o.westPowerCut === 'boolean' && o.westPowerCut));
+  const westPowerCutOut = typeof o.westPowerCut === 'boolean' ? o.westPowerCut : base.westPowerCut;
+  const loadingOut = typeof o.loadingDoorOpened === 'boolean' ? o.loadingDoorOpened : base.loadingDoorOpened;
+  const quietOut = typeof o.quietDoorOpened === 'boolean' ? o.quietDoorOpened : base.quietDoorOpened;
   return {
-    terminalUsed: typeof o.terminalUsed === 'boolean' ? o.terminalUsed : base.terminalUsed,
-    starterAmmoPicked: typeof o.starterAmmoPicked === 'boolean' ? o.starterAmmoPicked : (Boolean(o.powerOn) || base.starterAmmoPicked),
+    terminalUsed: terminalUsedVal || legacyAdvanced,
+    starterAmmoPicked: typeof o.starterAmmoPicked === 'boolean' ? o.starterAmmoPicked : (powerOnVal || base.starterAmmoPicked),
     circuitMode: cm === 'none' || cm === 'lights' || cm === 'doors' || cm === 'both' ? cm : base.circuitMode,
     fusePicked: typeof o.fusePicked === 'boolean' ? o.fusePicked : base.fusePicked,
     fuseInstalled: typeof o.fuseInstalled === 'boolean' ? o.fuseInstalled : base.fuseInstalled,
-    powerOn: typeof o.powerOn === 'boolean' ? o.powerOn : base.powerOn,
+    powerOn: powerOnVal || legacyAdvanced,
     forkliftBypassOpened: typeof o.forkliftBypassOpened === 'boolean' ? o.forkliftBypassOpened : base.forkliftBypassOpened,
-    freightRerouted: typeof o.freightRerouted === 'boolean' ? o.freightRerouted : base.freightRerouted,
+    freightRerouted: freightReroutedVal || elevatorCalledVal,
     valveA: typeof o.valveA === 'number' && Number.isFinite(o.valveA) ? Math.max(0, Math.min(3, Math.floor(o.valveA))) : base.valveA,
     valveB: typeof o.valveB === 'number' && Number.isFinite(o.valveB) ? Math.max(0, Math.min(3, Math.floor(o.valveB))) : base.valveB,
-    pressureStabilized: typeof o.pressureStabilized === 'boolean' ? o.pressureStabilized : base.pressureStabilized,
-    logRead: typeof o.logRead === 'boolean' ? o.logRead : base.logRead,
-    elevatorCalled: typeof o.elevatorCalled === 'boolean' ? o.elevatorCalled : base.elevatorCalled,
-    waterDrained: typeof o.waterDrained === 'boolean' ? o.waterDrained : base.waterDrained,
-    westPowerCut: typeof o.westPowerCut === 'boolean' ? o.westPowerCut : base.westPowerCut,
+    pressureStabilized: pressureStabilizedVal || elevatorCalledVal,
+    raf04Opened: typeof o.raf04Opened === 'boolean' ? o.raf04Opened : base.raf04Opened,
+    logRead: logReadVal,
+    elevatorCalled: elevatorCalledVal,
+    waterDrained: waterDrainedOut,
+    westPowerCut: westPowerCutOut,
+    westReinforcementsWoken: typeof o.westReinforcementsWoken === 'boolean' ? o.westReinforcementsWoken : base.westReinforcementsWoken,
     shortcutOpened: typeof o.shortcutOpened === 'boolean' ? o.shortcutOpened : base.shortcutOpened,
     targetPersonnelIdx:
       typeof o.targetPersonnelIdx === 'number' && Number.isFinite(o.targetPersonnelIdx)
         ? Math.abs(Math.floor(o.targetPersonnelIdx)) % PERSONNEL_POOL.length
         : base.targetPersonnelIdx,
     dataCenterUnlocked: typeof o.dataCenterUnlocked === 'boolean' ? o.dataCenterUnlocked : base.dataCenterUnlocked,
-    dataChoice: dc === 'broadcast' || dc === 'shutdown' ? dc : base.dataChoice,
+    dataChoice: dataChoiceVal,
     breachActive: typeof o.breachActive === 'boolean' ? o.breachActive : base.breachActive,
-    breachCleared: typeof o.breachCleared === 'boolean' ? o.breachCleared : base.breachCleared,
-    loadingDoorOpened: typeof o.loadingDoorOpened === 'boolean' ? o.loadingDoorOpened : base.loadingDoorOpened,
-    quietDoorOpened: typeof o.quietDoorOpened === 'boolean' ? o.quietDoorOpened : base.quietDoorOpened,
+    breachCleared: (typeof o.breachCleared === 'boolean' ? o.breachCleared : base.breachCleared) || loadingOut || quietOut,
+    loadingDoorOpened: loadingOut,
+    quietDoorOpened: quietOut,
     evacRoute: o.evacRoute === 'loud' || o.evacRoute === 'quiet' ? o.evacRoute : base.evacRoute,
+    evacRadioCalled: typeof o.evacRadioCalled === 'boolean' ? o.evacRadioCalled : base.evacRadioCalled,
+    evacBoarded: typeof o.evacBoarded === 'boolean' ? o.evacBoarded : base.evacBoarded,
     logsFound: Array.isArray(o.logsFound) ? o.logsFound.filter((x): x is string => typeof x === 'string') : base.logsFound,
   };
 }
